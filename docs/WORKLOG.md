@@ -273,6 +273,7 @@ OCR: запуск воркера ≈ 0,3 с, скан A4-формата ≈ 1,0�
 | Запуск | Коммит | Результат |
 |---|---|---|
 | [#17 47747796371](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47747796371) | 999e87e — v0.6.0 | ✅ test (48/48), ✅ build, смоук `security=[enc=dpapi reopen=5872/5872 auth=AUTH_REQUIRED/FORBIDDEN/61 update=99.0.0:available:sha512-ok:sig=]`, `admin=8694 login=ok`. Пустой `sig=`: powershell.exe 5.1 унаследовал `PSModulePath` от pwsh 7 и не загрузил Get-AuthenticodeSignature; при этом неопределённый статус считался «без подписи» → исправлено: PSModulePath убирается, неопределённый статус = отказ |
+| [#18 47748345384](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47748345384) | исправление подписи | ✅ test (48/48), ✅ build, `update=99.0.0:available:sha512-ok:sig=NotSigned/NotSigned`, `login=ok`, ошибок нет |
 
 ### Что дальше (рекомендуемый порядок)
 1. v0.7.0: окно анализа + выборки из SQLite; экспорт CSV/XLSX; экран «Хронология».

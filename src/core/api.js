@@ -106,6 +106,7 @@ const AUDITED = {
   // v0.6.0 — безопасность и обновления (пароли в журнал не попадают)
   saveUser: (a, r) => `${r.created ? 'Создан' : 'Изменён'} пользователь ${r.user.login} (${r.user.roleLabel}${r.user.windows ? ', Windows: ' + r.user.windows : ''}${r.user.disabled ? ', отключён' : ''})${(a.user || {}).password ? ', задан пароль' : ''}`,
   deleteUser: (a) => `Удалён пользователь ${a.login}`,
+  setSetupStep: (a) => `Чек-лист внедрения: шаг «${a.id}» ${a.done ? 'отмечен выполненным' : 'снята отметка'}`,
   disableLogin: (a, r) => `Вход ОТКЛЮЧЁН: удалены все пользователи Watch-Hub (${r.removed}), программа открывается без пароля`,
   changePassword: () => 'Пользователь сменил свой пароль',
   saveSecurity: (a) => `Параметры безопасности: ${JSON.stringify(a.settings || {})}`,
@@ -119,6 +120,9 @@ const AUDITED = {
 };
 
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
+
+/** Справочные документы, доступные в программе (лежат в resources\\docs установленной программы). */
+const HELP_DOCS = { GUIDE: 'GUIDE.md', FAQ: 'FAQ.md', DATA_FORMAT: 'DATA_FORMAT.md', LEGAL: 'LEGAL.md', DETECTION_MECHANISMS: 'DETECTION_MECHANISMS.md' };
 
 function createApi(dataDir, options = {}) {
   const store = openStore(dataDir, { backend: options.storage, protector: options.protector });
@@ -252,6 +256,154 @@ function createApi(dataDir, options = {}) {
   }
 
   const api = {
+    // =====================================================================
+    // Справка (v0.7.2): документы из docs/ и чек-лист внедрения
+
+    /** Текст справочного документа (Markdown). Публичный метод: это руководство, секретов в нём нет. */
+    getDoc({ name = 'GUIDE' } = {}) {
+      const file = HELP_DOCS[name];
+      if (!file) throw new Error('Неизвестный справочный документ: ' + name);
+      const dirs = [options.docsDir, path.join(__dirname, '..', '..', 'docs')].filter(Boolean);
+      for (const dir of dirs) {
+        const f = path.join(dir, file);
+        if (fs.existsSync(f)) return { name, file, text: fs.readFileSync(f, 'utf8') };
+      }
+      throw new Error(`Справочный файл ${file} не найден (ожидался в ${dirs.join(' или ')}). Переустановите программу.`);
+    },
+
+    /**
+     * Чек-лист внедрения: шаги по порядку, для каждого — выполнен ли (определяется по данным), текущее состояние,
+     * что сделать, ссылка на раздел руководства и экран программы. Шаги с manual: true отмечаются вручную (setSetupStep).
+     */
+    getSetupChecklist() {
+      const x = d();
+      const pol = x.policy || {};
+      const def = defaultPolicy();
+      const manual = ((x.setup || {}).manual) || {};
+      const domains = (pol.companyDomains || []).filter(Boolean);
+      // Демо-набор помечает название «(демо)»; домен watchco.by — пример и в политике по умолчанию
+      const isDemo = /\(демо\)/i.test(pol.companyName || '');
+      const exampleDomain = domains.includes('watchco.by');
+      const channels = {};
+      for (const e of x.events) channels[e.channel] = (channels[e.channel] || 0) + 1;
+      const total = store.windowInfo ? store.windowInfo().total : x.events.length;
+      const admins = auth.users.filter((u) => !u.disabled && u.role === 'admin').length;
+      const enc = store.encryptionInfo();
+      const imap = (x.connectors || {}).imap || {};
+      const dir = (x.connectors || {}).directory || {};
+      const lastBackup = (x.audit || []).filter((a) => a.action === 'exportData').map((a) => a.ts).sort().pop() || null;
+      const backupAgeDays = lastBackup ? Math.floor((Date.now() - new Date(lastBackup).getTime()) / 864e5) : null;
+      const verdicts = Object.values(x.incidentStatus || {}).filter((s) => s && s.status && s.status !== 'new').length;
+      const defCompetitors = JSON.stringify(def.competitors.map((c) => c.name));
+      const n = (v) => Number(v || 0).toLocaleString('ru-RU');
+      const demoNote = isDemo ? 'Сейчас загружены демо-данные — шаг засчитывается только на реальных данных.' : '';
+      const steps = [
+        { id: 'legal', group: 'Подготовка', title: 'Правовая подготовка', manual: true, guide: '2.1',
+          done: !!manual.legal, state: manual.legal ? `Отмечено: ${String(manual.legal).slice(0, 10)}` : 'Отмечается вручную после выполнения',
+          how: ['Введите режим коммерческой тайны: перечень сведений, порядок доступа, грифы (Закон № 16-З).',
+            'Оформите обработку персональных данных работников: основание, политика, ответственный (Закон № 99-З).',
+            'Утвердите локальный акт о контроле корпоративной почты, интернета и носителей и ознакомьте с ним работников под подпись.',
+            'Согласуйте с юристом перечень контролируемых каналов: только корпоративные ресурсы.'] },
+        { id: 'org', group: 'Подготовка', title: 'Ответственные и регламент', manual: true, guide: '2.2',
+          done: !!manual.org, state: manual.org ? `Отмечено: ${String(manual.org).slice(0, 10)}` : 'Отмечается вручную после выполнения',
+          how: ['Назначьте двух администраторов Watch-Hub (основного и резервного), аналитиков и, если нужно, аудитора.',
+            'Решите, где хранится пароль восстановления шифрования (сейф, запечатанный конверт).',
+            'Утвердите срок хранения данных и порядок разбора инцидентов: кто, в какие сроки, как оформляется результат.',
+            'Подготовьте списки: корпоративные домены, конкуренты, эталонные конфиденциальные документы.'] },
+        { id: 'admins', group: 'Безопасность', title: 'Вход по паролю: два администратора', guide: '7.1', go: 'admin',
+          done: admins >= 1, warn: admins === 1 ? 'Рекомендуется второй администратор: сброса пароля нет.' : '',
+          state: auth.open ? 'Вход не настроен: программу откроет любой, кто вошёл в Windows' : `Администраторов: ${admins}, всего пользователей: ${auth.users.length}`,
+          how: ['«Администрирование» → «Первый администратор»: логин, имя, пароль (от 8 символов, буквы и цифры) → «Сохранить».',
+            'Создайте второго администратора и пользователей-аналитиков с временными паролями и флажком «сменить при первом входе».',
+            'Проверьте «Вход и сеансы»: тайм-аут простоя, блокировка после неудачных попыток.'] },
+        { id: 'encryption', group: 'Безопасность', title: 'Шифрование хранилища', guide: '7.5', go: 'admin',
+          done: !!enc.enabled, state: enc.enabled ? `Включено (защита ключа: ${enc.protector || 'есть'})` : enc.supported === false ? 'Недоступно в этом режиме хранилища' : 'Выключено: база читается любым, кто получит файл',
+          how: ['«Администрирование» → «Шифрование хранилища» → пароль восстановления дважды → «Зашифровать хранилище».',
+            'Запишите пароль восстановления и уберите в сейф — без него базу не перенести на другой компьютер.'] },
+        { id: 'orgPolicy', group: 'Политики', title: 'Организация: название, домены, рабочее время', guide: '8.1', go: 'policies',
+          done: !isDemo && !exampleDomain && domains.length > 0 && (pol.companyName || '') !== def.companyName,
+          state: `${pol.companyName || '—'}; домены: ${domains.join(', ') || 'не указаны'}. ${isDemo ? 'Это значения демо-набора — замените своими.' : exampleDomain ? 'watchco.by — пример, замените доменами своей организации.' : ''}`.trim(),
+          how: ['«Политики» → «Организация»: название компании.',
+            'Все корпоративные почтовые домены (включая старые и дочерних компаний) — иначе внутренняя переписка будет считаться внешней.',
+            'Рабочее время и выходные — по ним определяются действия «в нерабочее время».'] },
+        { id: 'competitors', group: 'Политики', title: 'Конкуренты', guide: '8.2', go: 'policies',
+          done: !isDemo && JSON.stringify((pol.competitors || []).map((c) => c.name)) !== defCompetitors && (pol.competitors || []).length > 0,
+          state: `В списке: ${(pol.competitors || []).length}${isDemo ? ' (демо)' : JSON.stringify((pol.competitors || []).map((c) => c.name)) === defCompetitors ? ' — только пример по умолчанию' : ''}`,
+          how: ['«Политики» → «Конкуренты»: название, домены почты и сайтов, ключевые слова (бренды, фамилии руководителей).',
+            'Проверьте списки личных почтовых доменов, облаков и сайтов поиска работы в «Каналы и ресурсы».'] },
+        { id: 'protected', group: 'Политики', title: 'Эталонные документы и защищаемые базы', guide: '8.8', go: 'policies',
+          done: !isDemo && (x.fingerprints.length + (x.dbPrints || []).length) > 0,
+          state: `Эталонов: ${x.fingerprints.length}, защищаемых баз: ${(x.dbPrints || []).length}${isDemo ? ' (демо)' : ''}`,
+          how: ['«Политики» → «Эталонные документы»: загрузите прайс, себестоимость, договоры, технологию — найдутся их копии и фрагменты.',
+            '«Защищаемые базы данных»: выгрузка клиентской базы в CSV — найдутся письма с записями из неё (хранятся только хеши).',
+            'Добавьте honeytoken\'ы — вымышленные записи в базе клиентов; их появление где-либо почти наверняка означает утечку.'] },
+        { id: 'employees', group: 'Источники данных', title: 'Справочник сотрудников', guide: '9.1', go: 'connectors',
+          done: !isDemo && x.employees.length > 0,
+          state: `Сотрудников: ${n(x.employees.length)}${dir.lastSync ? `, последняя синхронизация с AD: ${String(dir.lastSync).replace('T', ' ').slice(0, 16)}` : ''}${isDemo ? ' (демо)' : ''}`,
+          how: ['«Коннекторы» → «Справочник сотрудников: Active Directory / LDAP» → режим → базовый DN → «Проверить» → «Синхронизировать» → автосинхронизация 12 ч.',
+            'Без AD: «Данные» → «Шаблоны CSV» → «Сотрудники», заполнить и импортировать (или выгрузка из 1С:ЗУП в Excel).',
+            'Дополните личные адреса, IP и имена компьютеров сотрудников — по ним привязываются события.'] },
+        { id: 'mail', group: 'Источники данных', title: 'Почта: журналирующий ящик', guide: '9.2', go: 'connectors',
+          done: !isDemo && ((!!imap.host && !!imap.lastSync && !(imap.lastResult || {}).error) || (channels.email || 0) > 0),
+          state: imap.host ? `IMAP ${imap.host}${imap.lastSync ? `, синхронизация ${String(imap.lastSync).replace('T', ' ').slice(0, 16)}` : ', ещё не синхронизировался'}${(imap.lastResult || {}).error ? ' — ошибка: ' + imap.lastResult.error : ''}` : `IMAP не настроен; писем в базе: ${n(channels.email)}${isDemo ? ' (демо)' : ''}`,
+          how: ['Администратор почты: ящик journal@, правило журналирования (Exchange) или скрытой копии, включить IMAP.',
+            '«Коннекторы» → «Почта: журналирующий ящик (IMAP)» → сервер, порт 993, логин и пароль → «Проверить подключение».',
+            '«Синхронизировать сейчас», затем «Автосинхронизация, мин» = 15.'] },
+        { id: 'winlogs', group: 'Источники данных', title: 'Журналы Windows: USB, печать, файлы', guide: '9.3', go: 'data', optional: true,
+          done: !isDemo && ((channels.usb || 0) + (channels.print || 0) + (channels.file || 0) + (channels.logon || 0)) > 0,
+          state: `USB: ${n(channels.usb)}, печать: ${n(channels.print)}, файлы: ${n(channels.file)}, входы: ${n(channels.logon)}${isDemo ? ' (демо)' : ''}`,
+          how: ['GPO: включить аудит съёмных носителей и доступа к файлам, журнал PrintService/Operational, SACL на важные папки.',
+            'Назначенное задание на ПК сотрудников: collector\\Collect-WatchHubEvents.ps1 раз в день в сетевую папку.',
+            '«Данные» → импорт файлов из сетевой папки (повторный импорт безопасен).'] },
+        { id: 'proxy', group: 'Источники данных', title: 'Журналы прокси / NGFW', guide: '9.4', go: 'data', optional: true,
+          done: !isDemo && (channels.web || 0) + (channels.cloud || 0) > 0,
+          state: `Веб-событий: ${n((channels.web || 0) + (channels.cloud || 0))}${isDemo ? ' (демо)' : ''}`,
+          how: ['Настройте ротацию журналов прокси (Squid, IIS/TMG, Apache/nginx) в сетевую папку.',
+            '«Данные» → перетащите файлы .log — формат определится автоматически; пользователь — из журнала или по IP сотрудника.'] },
+        { id: 'onec', group: 'Источники данных', title: '1С: контрагенты и закупки', guide: '9.5', go: 'data', optional: true,
+          done: !isDemo && (x.deals.length + x.counterparties.length) > 0,
+          state: `Контрагентов: ${n(x.counterparties.length)}, сделок: ${n(x.deals.length)}${isDemo ? ' (демо)' : ''}`,
+          how: ['Из 1С сохраните в Excel (.xlsx): «Контрагенты», отчёт по закупкам / поступлениям.',
+            '«Данные» → перетащите файлы: колонки распознаются по названиям. Подойдёт и обмен CommerceML.',
+            'Заполните у сотрудников родственников и личные телефоны — для поиска конфликта интересов.'] },
+        { id: 'realData', group: 'Запуск', title: 'Первый анализ на реальных данных', guide: '10', go: 'dashboard',
+          done: !isDemo && total > 0,
+          state: isDemo ? demoNote : `Событий в базе: ${n(total)}`,
+          how: ['Если загружались демо-данные: «Данные» → «Очистить данные», затем проверьте «Политики» → «Организация».',
+            'Загрузите справочник, затем события. Откройте «Обзор», «Инциденты», «Риски сотрудников».'] },
+        { id: 'verdicts', group: 'Запуск', title: 'Разбор инцидентов и настройка политик', guide: '10.2', go: 'incidents',
+          done: !isDemo && verdicts > 0,
+          state: `Вынесено вердиктов: ${n(verdicts)}`,
+          how: ['Первые 1–2 недели: разберите критические и высокие инциденты, ставьте «Подтверждён» или «Ложное срабатывание» с комментарием.',
+            'По ложным срабатываниям правьте «Политики»: домены, облака, словари, пороги.',
+            'Отметьте увольняющихся сотрудников (карточка → статус) — это важный фактор риска.'] },
+        { id: 'backup', group: 'Запуск', title: 'Резервная копия', guide: '12.1', go: 'admin',
+          done: backupAgeDays != null && backupAgeDays <= 30,
+          warn: backupAgeDays != null && backupAgeDays > 7 && backupAgeDays <= 30 ? 'Рекомендуется раз в неделю.' : '',
+          state: lastBackup ? `Последняя: ${String(lastBackup).replace('T', ' ').slice(0, 16)} (${backupAgeDays} дн. назад)` : 'Не делалась',
+          how: ['«Администрирование» → «Резервная копия» → пароль копии → «Выгрузить».',
+            'Храните файл .whbak на другом носителе; делайте копию раз в неделю.'] },
+        { id: 'updates', group: 'Запуск', title: 'Источник обновлений', guide: '12.2', go: 'admin', optional: true,
+          done: ((x.update || {}).source || 'off') !== 'off',
+          state: ((x.update || {}).source || 'off') === 'off' ? 'Выключено: обновление — вручную, установкой поверх' : `Источник: ${x.update.source}`,
+          how: ['«Администрирование» → «Обновления» → GitHub Releases, внутренний веб-сервер или сетевая папка → «Сохранить» → «Проверить».',
+            'В закрытом контуре — сетевая папка, куда администратор кладёт проверенный установщик и latest.yml.'] },
+      ];
+      const required = steps.filter((s) => !s.optional);
+      return { steps, isDemo, done: required.filter((s) => s.done).length, total: required.length, optionalDone: steps.filter((s) => s.optional && s.done).length, optionalTotal: steps.filter((s) => s.optional).length };
+    },
+
+    /** Ручная отметка шага чек-листа (правовая подготовка, регламент). */
+    setSetupStep({ id, done } = {}) {
+      if (!['legal', 'org'].includes(id)) throw new Error('Этот шаг определяется автоматически');
+      const x = d();
+      x.setup = x.setup || { manual: {} };
+      x.setup.manual = x.setup.manual || {};
+      if (done) x.setup.manual[id] = new Date().toISOString(); else delete x.setup.manual[id];
+      store.save();
+      return { ok: true, id, done: !!done };
+    },
+
     getState() {
       const x = d();
       return {
@@ -826,7 +978,7 @@ function createApi(dataDir, options = {}) {
       const body = text != null ? String(text) : Buffer.from(String(base64 || ''), 'base64').toString('utf8');
       const encrypted = body.includes('"format":"' + secure.BACKUP_FORMAT + '"') && body.includes('"encrypted":true');
       const data = secure.decodeBackup(body, password);
-      const keep = { users: d().users, security: d().security, update: d().update, audit: d().audit, retention: d().retention };
+      const keep = { users: d().users, security: d().security, update: d().update, audit: d().audit, retention: d().retention, setup: d().setup };
       store.replace({ ...data, ...keep });
       acache.sig = null;
       invalidate();

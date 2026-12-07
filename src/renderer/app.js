@@ -1,5 +1,5 @@
 'use strict';
-/* global API, Charts, GraphView */
+/* global API, Charts, GraphView, Markdown */
 /**
  * Watch-Hub — интерфейс (vanilla JS, без сборки).
  * Каждое представление — функция views.<name>() → рендер в #view.
@@ -15,7 +15,7 @@
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
-  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', timeline: 'Хронология событий', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Методика и правовые аспекты' };
+  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', timeline: 'Хронология событий', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Справка: внедрение, вопросы и ответы, руководство' };
   // Право, нужное для пункта меню (остальные — «view»); сервер проверяет права сам, интерфейс лишь прячет недоступное
   const VIEW_PERMS = { data: 'data', connectors: 'connectors', audit: 'audit', admin: 'admin' };
   let me = null; // { login, name, role, roleLabel, perms, via } — текущий пользователь
@@ -70,6 +70,11 @@
     $('#sidebarFoot').innerHTML = `Событий: ${s.counts.events}<br>Сотрудников: ${s.counts.employees}<br>Эталонов: ${s.counts.fingerprints}<br><span title="${esc(s.dataFile)}">Режим: ${API.isElectron ? 'настольное приложение' : 'браузер (dev)'}</span>`;
   }
 
+  // Справка по текущему разделу: кнопка вверху и F1
+  const helpHere = () => (current === 'help' ? openHelp('faq') : HELP_SECTIONS[current] ? openHelp('guide', HELP_SECTIONS[current]) : openHelp('setup'));
+  $('#btnHelp').addEventListener('click', () => helpHere());
+  document.addEventListener('keydown', (e) => { if (e.key === 'F1' && $('#loginScreen').classList.contains('hidden')) { e.preventDefault(); helpHere(); } });
+
   $('#btnReport').addEventListener('click', async () => {
     const r = await call('exportReport');
     const res = await API.save(r.filename, r.html, 'text/html;charset=utf-8');
@@ -79,7 +84,10 @@
   function emptyState() {
     view.innerHTML = `<div class="empty"><h2>Данных пока нет</h2>
       <p>Импортируйте события (почта, веб, USB, печать, файлы), справочник сотрудников и контрагентов —<br>или загрузите демонстрационный набор с готовыми сценариями угроз.</p>
-      <p><button class="btn primary" id="eDemo">Загрузить демо-данные</button> <button class="btn" id="eImp">Импорт данных</button></p></div>`;
+      <p><button class="btn primary" id="eDemo">Загрузить демо-данные</button> <button class="btn" id="eImp">Импорт данных</button></p>
+      <p><button class="btn" id="eSetup">Как внедрить: пошаговый план</button> <button class="btn" id="eFaq">Вопросы и ответы</button></p></div>`;
+    $('#eSetup').onclick = () => openHelp('setup');
+    $('#eFaq').onclick = () => openHelp('faq');
     if (!may('admin')) { $('#eDemo').remove(); $('#eImp').classList.toggle('hidden', !may('data')); }
     if ($('#eDemo')) $('#eDemo').onclick = async () => { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); };
     $('#eImp').onclick = () => go('data');
@@ -91,10 +99,14 @@
   views.dashboard = async () => {
     const st = await call('getState');
     if (!st.counts.events) return emptyState();
-    const d = await call('getDashboard');
+    const [d, setup] = await Promise.all([call('getDashboard'), call('getSetupChecklist').catch(() => null)]);
     const s = d.stats;
+    const next = setup && setup.steps.find((x) => !x.done && !x.optional);
+    const setupBanner = setup && next ? `<div class="card setup-mini"><div class="row" style="gap:12px;flex-wrap:wrap"><b>Внедрение: ${setup.done} из ${setup.total} шагов</b>
+      <div class="bar" style="flex:1;max-width:260px"><i style="width:${Math.round((100 * setup.done) / setup.total)}%;background:var(--accent)"></i></div>
+      <span class="small muted">Следующий шаг: ${esc(next.title)}</span><span class="spacer"></span><button class="btn sm primary" id="dSetup">Продолжить внедрение</button></div></div>` : '';
     const crit = (s.bySeverity.critical || 0), high = (s.bySeverity.high || 0);
-    view.innerHTML = `
+    view.innerHTML = `${setupBanner}
       <div class="grid g5">
         <div class="card kpi"><div class="v">${s.events.toLocaleString('ru-RU')}</div><div class="l">событий${s.period ? ` за ${s.period.days} дн.` : ''}</div></div>
         <div class="card kpi ${crit ? 'alert' : ''}"><div class="v">${crit}</div><div class="l">критических инцидентов</div></div>
@@ -119,6 +131,7 @@
       </div>
       <div class="card" style="margin-top:16px"><h3>Паттерны сговора, аффилированности и закупок <a data-go="findings" class="small">подробнее →</a></h3>
         <table>${d.findings.map((f) => `<tr><td style="width:110px">${sev(f.severity)}</td><td><b>${esc(f.title)}</b><div class="small muted">${esc(f.details)}</div></td><td style="width:200px">${f.users.map((u) => `<a data-emp="${esc(u)}">${esc(u)}</a>`).join(', ')}</td></tr>`).join('') || '<tr><td class="muted">Не выявлено</td></tr>'}</table></div>`;
+    if ($('#dSetup')) $('#dSetup').onclick = () => openHelp('setup');
     bindCommon();
   };
 
@@ -1018,36 +1031,183 @@
   };
 
   // =====================================================================
-  views.help = async () => {
-    view.innerHTML = `<div class="help">
-      <h2>Что делает Watch-Hub</h2>
-      <p>Watch-Hub — аналитическая система выявления инсайдерских рисков (класс DLP + UEBA, по мотивам архитектуры InfoWatch Traffic Monitor / Prediction / Vision). Система получает события из корпоративных источников (почтовый сервер, прокси, журналы Windows, DLP-агенты, CRM/ERP), анализирует содержимое и поведение и строит риск-профиль каждого сотрудника.</p>
-      <h2>Механизмы обнаружения</h2>
-      <ol>
-        <li><b>Лингвистический анализ</b> — словари с весами: коммерческая тайна, поиск работы, откаты, конспирация, нелояльность, работа на конкурента.</li>
-        <li><b>Текстовые объекты</b> — регулярные выражения: номера карт (с проверкой Луна), IBAN, УНП, ИНН, паспорта и идентификационные номера РБ, телефоны, e-mail, номера договоров. Массовое количество в одном сообщении → выгрузка базы.</li>
-        <li><b>Цифровые отпечатки</b> эталонных документов (шинглы) — ловят копии и фрагменты, даже если файл переименован.</li>
-        <li><b>Контроль каналов</b> — личная почта, конкуренты, облака, USB, печать, зашифрованные архивы, сайты поиска работы; нерабочее время повышает уровень.</li>
-        <li><b>Поведенческая аналитика (UEBA)</b> — индивидуальная норма по 9 метрикам и сравнение с коллегами по отделу.</li>
-        <li><b>Граф связей и сговоры</b> — ретрансляция, общий внешний контакт, нетипичные межотдельские связи, синхронные действия.</li>
-        <li><b>Конфликт интересов</b> — сверка данных сотрудников и родственников с данными контрагентов; концентрация сделок и переплата в закупках.</li>
-        <li><b>Ловушки</b> — honeytoken'ы и невидимые метки в копиях документов для определения источника утечки.</li>
-        <li><b>Интегральный риск и группы риска</b> — объяснимый скоринг 0–100 с перечнем факторов; решения аналитика (подтверждено / ложное срабатывание) учитываются.</li>
-      </ol>
-      <h2>Правовые рамки (Республика Беларусь)</h2>
-      <p>Контроль допустим только в отношении корпоративных ресурсов и при соблюдении законодательства. Перед внедрением необходимо:</p>
-      <ul>
-        <li>Ввести <b>режим коммерческой тайны</b> (Закон РБ от 05.01.2013 № 16-З «О коммерческой тайне»): перечень сведений, порядок доступа, учёт лиц, грифы на документах, условия в трудовых договорах.</li>
-        <li>Обеспечить законность обработки персональных данных (Закон РБ от 07.05.2021 № 99-З «О защите персональных данных»): правовое основание, политика обработки, минимизация, сроки хранения, уведомление работников, учёт требований Национального центра защиты персональных данных.</li>
-        <li>Письменно <b>ознакомить работников</b> под подпись с локальными актами о контроле использования корпоративной почты, интернета, носителей (Трудовой кодекс РБ, правила внутреннего трудового распорядка).</li>
-        <li>Не контролировать личную переписку и личные устройства; не использовать скрытые средства негласного получения информации (уголовно-правовые ограничения) — только открытые, задокументированные механизмы на корпоративной инфраструктуре.</li>
-        <li>Помнить, что результаты системы — <b>основание для проверки</b>, а не доказательство вины. Решения о дисциплинарных мерах принимаются после служебной проверки с участием юриста.</li>
-      </ul>
-      <h2>Руководство</h2>
-      <p>Полное руководство по развёртыванию и работе (установка, роли, шифрование, подключение AD, почты, журналов Windows, 1С, политики, разбор инцидентов, резервные копии, обновления, решение проблем) — файл <code>resources\\docs\\GUIDE.md</code> в папке программы; там же <code>LEGAL.md</code> (правовые требования и чек-лист) и <code>DATA_FORMAT.md</code> (форматы импорта).</p>
-      <p class="muted small">Справка не является юридической консультацией. Подробнее: docs/LEGAL.md в репозитории.</p>
-    </div>`;
+  // =====================================================================
+  // Справка (v0.7.2): пошаговое внедрение с автоматическими отметками, вопросы и ответы, руководство и справочники —
+  // тексты docs/*.md из папки установки (resources\docs), отображаются через markdown.js
+  const HELP_TABS = [['setup', 'Внедрение по шагам'], ['faq', 'Вопросы и ответы'], ['guide', 'Руководство'],
+    ['data_format', 'Форматы данных'], ['detection', 'Механизмы обнаружения'], ['legal', 'Правовые требования']];
+  const DOC_OF_TAB = { faq: 'FAQ', guide: 'GUIDE', data_format: 'DATA_FORMAT', detection: 'DETECTION_MECHANISMS', legal: 'LEGAL' };
+  const TAB_OF_DOC = Object.fromEntries(Object.entries(DOC_OF_TAB).map(([k, v]) => [v, k]));
+  // Раздел руководства для кнопки «Справка» в каждом экране
+  const HELP_SECTIONS = { dashboard: '10.1', incidents: '10.2', risks: '10.3', timeline: '10.11', graph: '10.4', findings: '10.5', behavior: '10.6',
+    traps: '10.7', policies: '8', data: '10.8', connectors: '9', audit: '10.10', admin: '7' };
+  const helpState = { tab: 'setup', target: null, q: '' };
+  const docCache = {};
+  const navLabel = (v) => { const a = $(`#nav a[data-view="${v}"]`); return a ? a.lastChild.textContent.trim() : v; };
+  const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
+
+  async function loadDoc(name) {
+    if (!docCache[name]) docCache[name] = (await API.call('getDoc', { name })).text;
+    return docCache[name];
+  }
+  function openHelp(tab, target) {
+    helpState.tab = tab || 'setup';
+    helpState.target = target || null;
+    if (tab !== helpState.lastTab) helpState.q = '';
+    helpState.lastTab = tab;
+    closeDrawer();
+    go('help');
+  }
+  const resolveLink = (href) => {
+    if (/^(https?:|#|app:)/i.test(href)) return href;
+    const m = /^([\w-]+)\.md(#.*)?$/i.exec(href);
+    return m && TAB_OF_DOC[m[1].toUpperCase()] ? href : null; // прочие .md (план, журнал разработки) в установку не входят
   };
+
+  views.help = async () => {
+    const tab = HELP_TABS.some(([k]) => k === helpState.tab) ? helpState.tab : 'setup';
+    view.innerHTML = `<div class="help-tabs">${HELP_TABS.map(([k, l]) => `<button class="htab ${k === tab ? 'active' : ''}" data-htab="${k}">${l}</button>`).join('')}</div><div id="helpBody"></div>`;
+    $$('[data-htab]').forEach((b) => { b.onclick = () => openHelp(b.dataset.htab); });
+    $('#helpBody').addEventListener('click', onHelpClick);
+    if (tab === 'setup') await renderSetup();
+    else await renderDoc(DOC_OF_TAB[tab]);
+  };
+
+  function onHelpClick(e) {
+    const g = e.target.closest('[data-guide]');
+    if (g) { e.preventDefault(); openHelp('guide', g.dataset.guide); return; }
+    const an = e.target.closest('[data-anchor]');
+    if (an) { e.preventDefault(); scrollToTarget(an.dataset.anchor); return; }
+    const a = e.target.closest('a[data-md-link]');
+    if (!a) return;
+    const href = a.dataset.mdLink;
+    if (/^https?:/i.test(href)) return; // внешняя ссылка — откроется в браузере
+    e.preventDefault();
+    if (href.startsWith('app:')) { go(href.slice(4)); return; }
+    if (href.startsWith('#')) { scrollToTarget(decodeURIComponent(href.slice(1))); return; }
+    const m = /^([\w-]+)\.md(?:#(.*))?$/i.exec(href);
+    if (m) openHelp(TAB_OF_DOC[m[1].toUpperCase()], m[2] ? decodeURIComponent(m[2]) : null);
+  }
+
+  /** Перейти к разделу: «9.2» (номер раздела руководства) или якорь заголовка. */
+  function scrollToTarget(target) {
+    const doc = $('#helpDoc');
+    if (!doc || !target) return;
+    let el = null;
+    if (/^\d+(\.\d+)*$/.test(target)) {
+      el = $$('h1,h2,h3,h4', doc).find((h) => h.dataset.num === target);
+    }
+    const ids = [`h-${target}`, target];
+    el = el || $$('[id]', doc).find((x) => ids.includes(x.id));
+    if (!el) { toast('Раздел «' + target + '» не найден в документе', true); return; }
+    const det = el.closest('details');
+    if (det) det.open = true;
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'start' });
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1600);
+  }
+
+  async function renderSetup() {
+    const c = await call('getSetupChecklist');
+    const pct = Math.round((100 * c.done) / (c.total || 1));
+    const firstOpen = (c.steps.find((s) => !s.done && !s.optional) || {}).id;
+    const groups = [...new Set(c.steps.map((s) => s.group))];
+    let num = 0;
+    const card = (s) => {
+      num++;
+      const canGo = s.go && !(VIEW_PERMS[s.go] && !may(VIEW_PERMS[s.go]));
+      return `<div class="card step ${s.done ? 'done' : ''}" id="step-${s.id}">
+        <div class="step-head"><span class="step-mark">${s.done ? '✔' : num}</span>
+          <div style="flex:1;min-width:220px"><b>${esc(s.title)}</b>${s.optional ? ' <span class="chip">по возможности</span>' : ''}${s.manual ? ' <span class="chip">отметка вручную</span>' : ''}
+            <div class="small ${s.done ? 'ok-text' : 'muted'}">${esc(s.state)}</div>${s.warn ? `<div class="small warn-text">⚠ ${esc(s.warn)}</div>` : ''}</div>
+          <div class="step-actions">${canGo ? `<button class="btn sm" data-go="${s.go}">Открыть «${esc(navLabel(s.go))}»</button>` : ''}
+            <button class="btn sm" data-guide="${esc(s.guide)}">Руководство, ${esc(s.guide)}</button>
+            ${s.manual && may('admin') ? `<button class="btn sm ${s.done ? '' : 'primary'}" data-mark="${s.id}" data-done="${s.done ? 0 : 1}">${s.done ? 'Снять отметку' : 'Отметить выполненным'}</button>` : ''}</div></div>
+        <details ${s.id === firstOpen ? 'open' : ''}><summary class="small">Что сделать</summary><ol class="small">${s.how.map((h) => `<li>${esc(h)}</li>`).join('')}</ol></details>
+      </div>`;
+    };
+    $('#helpBody').innerHTML = `
+      <div class="card setup-head">
+        <div class="row" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
+          <div><h3 style="margin:0">Внедрение Watch-Hub: выполнено ${c.done} из ${c.total} обязательных шагов</h3>
+            <div class="small muted">Дополнительные источники данных: ${c.optionalDone} из ${c.optionalTotal}. Отметки ставятся автоматически по состоянию программы;
+              правовую подготовку и регламент отмечает администратор. У каждого шага — что сделать, кнопка перехода в нужный раздел и ссылка на подробную инструкцию.</div></div>
+          <button class="btn sm" id="setupRefresh">Обновить</button></div>
+        <div class="bar setup-bar"><i style="width:${pct}%;background:${pct === 100 ? 'var(--ok)' : 'var(--accent)'}"></i></div>
+        ${c.isDemo ? '<div class="banner small" style="margin:12px 0 0">Сейчас загружены <b>демо-данные</b>: шаги с данными засчитываются только на реальных данных. Когда закончите знакомство — «Данные» → «Очистить данные», затем «Политики» → «Организация».</div>' : ''}
+        ${c.done === c.total ? '<div class="banner ok small" style="margin:12px 0 0">Все обязательные шаги выполнены. Дальше — <a data-guide="10.13">рекомендуемый ритм работы</a>.</div>' : ''}
+      </div>
+      ${groups.map((g) => `<h3 class="setup-group">${esc(g)}</h3>${c.steps.filter((s) => s.group === g).map(card).join('')}`).join('')}
+      <div class="card small muted" style="margin-top:12px">План внедрения по неделям — <a data-guide="15.4">руководство, 15.4</a>; ритм работы после внедрения —
+        <a data-guide="10.13">руководство, 10.13</a>; частые вопросы — вкладка «Вопросы и ответы».</div>`;
+    bindCommon($('#helpBody'));
+    $('#setupRefresh').onclick = () => renderSetup();
+    $$('[data-mark]').forEach((b) => b.addEventListener('click', async () => {
+      await call('setSetupStep', { id: b.dataset.mark, done: b.dataset.done === '1' });
+      renderSetup();
+    }));
+  }
+
+  async function renderDoc(name) {
+    const body = $('#helpBody');
+    let md;
+    try { md = await loadDoc(name); } catch (e) { body.innerHTML = `<div class="empty"><h2>Справка недоступна</h2><p>${esc(e.message)}</p></div>`; return; }
+    const r = Markdown.render(md, { idPrefix: 'h-', resolveLink });
+    const isFaq = name === 'FAQ';
+    const toc = r.toc.filter((t) => t.level >= 2 && t.level <= (isFaq ? 2 : 3) && !/^содержание$/i.test(t.text));
+    body.innerHTML = `<div class="help-layout">
+      <aside class="help-toc"><input id="helpQ" placeholder="${isFaq ? 'Поиск по вопросам и ответам…' : 'Поиск по документу…'}" value="${esc(helpState.q)}">
+        <div id="helpHits" class="small"></div>
+        <nav>${toc.map((t) => `<a data-anchor="${esc(t.id.replace(/^h-/, ''))}" class="lvl${t.level}">${esc(t.text)}</a>`).join('')}</nav></aside>
+      <article class="help md" id="helpDoc">${r.html}</article></div>`;
+    const doc = $('#helpDoc');
+    // номера разделов для переходов «руководство, 9.2»
+    r.toc.forEach((t) => { const h = doc.querySelector(`[id="${t.id}"]`); if (h && t.num) h.dataset.num = t.num; });
+    if (isFaq) faqify(doc);
+    const search = () => {
+      const q = norm($('#helpQ').value.trim());
+      helpState.q = $('#helpQ').value;
+      if (isFaq) {
+        let shown = 0;
+        $$('details.faq', doc).forEach((d) => { const hit = !q || norm(d.textContent).includes(q); d.style.display = hit ? '' : 'none'; d.open = !!q && hit; if (hit) shown++; });
+        $$('h2', doc).forEach((h) => { let n = h.nextElementSibling, any = false; while (n && n.tagName !== 'H2') { if (n.matches('details.faq') && n.style.display !== 'none') any = true; n = n.nextElementSibling; } h.style.display = any || !q ? '' : 'none'; });
+        $('#helpHits').textContent = q ? `Найдено вопросов: ${shown}` : '';
+        return;
+      }
+      if (q.length < 2) { $('#helpHits').innerHTML = ''; return; }
+      const heads = $$('h2,h3', doc);
+      const hits = [];
+      heads.forEach((h, k) => {
+        let txt = h.textContent + ' ';
+        let n = h.nextElementSibling;
+        while (n && n !== heads[k + 1]) { txt += n.textContent + ' '; n = n.nextElementSibling; }
+        const p = norm(txt).indexOf(q);
+        if (p >= 0) hits.push({ id: h.id.replace(/^h-/, ''), title: h.textContent, snip: txt.slice(Math.max(0, p - 50), p + q.length + 70).replace(/\s+/g, ' ') });
+      });
+      $('#helpHits').innerHTML = hits.length ? `<div class="muted">Найдено разделов: ${hits.length}</div>${hits.slice(0, 40).map((x) => `<a class="hit" data-anchor="${esc(x.id)}"><b>${esc(x.title)}</b><span class="muted">…${esc(x.snip)}…</span></a>`).join('')}` : '<div class="muted">Ничего не найдено</div>';
+    };
+    $('#helpQ').addEventListener('input', search);
+    if (helpState.q) search();
+    if (helpState.target) { const t = helpState.target; helpState.target = null; setTimeout(() => scrollToTarget(t), 0); }
+  }
+
+  /** Вопросы и ответы: каждый «### вопрос» с ответом → раскрывающийся блок. */
+  function faqify(doc) {
+    $$('h3', doc).forEach((h) => {
+      const det = document.createElement('details');
+      det.className = 'faq';
+      const sum = document.createElement('summary');
+      sum.innerHTML = h.innerHTML;
+      sum.id = h.id;
+      if (h.dataset.num) sum.dataset.num = h.dataset.num;
+      det.appendChild(sum);
+      let n = h.nextElementSibling;
+      while (n && !/^(H1|H2|H3|HR)$/.test(n.tagName)) { const nx = n.nextElementSibling; det.appendChild(n); n = nx; }
+      h.replaceWith(det);
+    });
+    $$('hr', doc).forEach((x) => x.remove());
+  }
+
 
   // =====================================================================
   // Вход и роли (v0.6.0)
@@ -1080,7 +1240,16 @@
       <label>Пароль</label><input id="lgPass" type="password" autocomplete="current-password">
       <button class="btn primary" id="lgGo">Войти</button>
       ${st.windowsLogin ? `<button class="btn" id="lgWin">Войти как ${esc(st.windowsAccount)} (Windows)</button>` : st.windowsAccount ? `<div class="small muted" style="margin-top:12px">Учётная запись Windows ${esc(st.windowsAccount)} не привязана к пользователю Watch-Hub.</div>` : ''}
-      <div class="login-err" id="lgErr"></div><div class="small muted" style="margin-top:8px">Версия ${esc(st.version || '')}</div>`);
+      <div class="login-err" id="lgErr"></div>
+      <details class="login-help"><summary class="small">Забыли пароль или хотите убрать вход?</summary><div class="small muted">
+        <p><b>Забыл пароль пользователь</b> — администратор задаёт новый: «Администрирование» → пользователь → «Изменить».</p>
+        <p><b>Пароль известен, но не нужен</b> — войдите и нажмите «Администрирование» → «Отключить вход».</p>
+        <p><b>Забыт пароль единственного администратора</b> — сброса нет (защита данных). Закройте программу, переименуйте папку
+          <code>%APPDATA%\Watch-Hub\data</code> (Win+R → вставьте путь), запустите программу — она откроется без входа с пустой базой;
+          создайте администратора и восстановите резервную копию («Администрирование» → «Резервная копия»).</p>
+        <p><b>Переустановка не сбрасывает пароль</b>, потому что данные хранятся отдельно от программы. Чтобы удалить их вместе с паролем,
+          при удалении программы ответьте «Да» на вопрос «Удалить также данные Watch-Hub?».</p></div></details>
+      <div class="small muted" style="margin-top:8px">Версия ${esc(st.version || '')}</div>`);
     const done = (r) => { API.setToken(r.token); $('#loginScreen').classList.add('hidden'); boot(); };
     const go1 = async () => {
       $('#lgErr').textContent = '';
@@ -1141,6 +1310,7 @@
     } finally { booting = false; }
   }
   API.onAuthError = () => { if (!booting) setTimeout(boot, 0); };
+  if (window.watchhub && window.watchhub.onHelp) window.watchhub.onHelp((tab) => { if ($('#loginScreen').classList.contains('hidden')) openHelp(tab); });
 
   boot();
 })();

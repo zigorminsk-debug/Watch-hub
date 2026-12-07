@@ -109,12 +109,13 @@ gh run list --limit 5                   # состояние CI
 | 1С: XLSX, словари колонок, CommerceML | `src/core/onec.js` |
 | Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/window.test.js` (окно анализа, архив, хронология, выгрузки), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/window.test.js` (окно анализа, архив, хронология, выгрузки), `test/help.test.js` (Markdown, ссылки справки, чек-лист внедрения), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
 | Руководство пользователя/администратора (входит в установщик, `resources\docs`) | `docs/GUIDE.md` — **обновляйте при изменении интерфейса, ролей, коннекторов, порогов** |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` (все экраны), `scripts/gui-auth-flow-jsdom.js` (сценарий входа, нужен dev-сервер с пустыми данными) |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |
 | Экраны GUI | `src/renderer/app.js`, `styles.css`, `index.html` |
+| Справка в программе | `docs/*.md` (источник; в установщике `resources\docs`) → `api.getDoc` (белый список `HELP_DOCS`) → `src/renderer/markdown.js` → `views.help` в `app.js`; чек-лист — `api.getSetupChecklist`/`setSetupStep`; раздел руководства для F1 — `HELP_SECTIONS` в `app.js`. **Меняете название экрана или нумерацию GUIDE — проверьте `npm test` (test/help.test.js ловит битые ссылки)** |
 | Окно, меню, IPC, смоук-тест | `src/main/main.js` |
 | Установщик, иконка | `package.json` → `build`, `resources/` |
 | CI | `.github/workflows/build.yml` |

@@ -43,7 +43,9 @@ function installUpdate(file) {
 function coreOptions(extra = {}) {
   return {
     secrets: dpapiSecrets(), protector: dpapiProtector(), appVersion: app.getVersion(),
-    fetch: (url, init) => net.fetch(url, init), currentExe: process.execPath, installUpdate, ...extra,
+    fetch: (url, init) => net.fetch(url, init), currentExe: process.execPath, installUpdate,
+    // Справка: docs/*.md лежат в resources\docs установленной программы (в режиме разработки — в docs/ репозитория)
+    docsDir: app.isPackaged ? path.join(process.resourcesPath, 'docs') : undefined, ...extra,
   };
 }
 
@@ -223,6 +225,21 @@ async function runSmokeTest() {
       result.views[v] = info.err ? 'error' : info.len;
       if (info.err || info.len < 400) result.errors.push('view ' + v + ' failed');
     }
+    // v0.7.2: справка — чек-лист внедрения, вопросы и ответы (раскрывающиеся), руководство с переходом к разделу по номеру
+    try {
+      const js = (code) => w.webContents.executeJavaScript(code);
+      await js(`document.querySelector('[data-view="help"]').click()`); await wait(900);
+      const steps = await js(`document.querySelectorAll('#helpBody .step').length`);
+      await js(`document.querySelector('[data-htab="faq"]').click()`); await wait(900);
+      const faq = await js(`document.querySelectorAll('#helpDoc details.faq').length`);
+      await js(`document.querySelector('[data-htab="guide"]').click()`); await wait(1200);
+      const guide = await js(`document.querySelectorAll('#helpDoc h2, #helpDoc h3').length`);
+      await js(`document.querySelector('[data-view="connectors"]').click()`); await wait(700);
+      await js(`document.getElementById('btnHelp').click()`); await wait(1200);
+      const jump = await js(`(() => { const h = document.querySelector('#helpDoc [data-num="9"]'); return h ? h.textContent.slice(0, 40) : ''; })()`);
+      result.help = `steps=${steps} faq=${faq} guide=${guide} f1=${jump ? 'ok' : 'fail'}`;
+      if (steps < 10 || faq < 30 || guide < 50 || !jump) result.errors.push('help: ' + result.help);
+    } catch (e) { result.help = 'FAIL: ' + e.message; result.errors.push('help: ' + e.message); }
     // Экран входа: создаём администратора, перезагружаем окно — должен появиться вход, после входа — обзор
     await api.dispatch('saveUser', { user: { login: 'smoke', name: 'Smoke', role: 'admin', password: 'Smoke-Admin-1' } });
     w.webContents.reload();
@@ -273,7 +290,17 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Файл', submenu: [{ role: 'reload', label: 'Обновить' }, { type: 'separator' }, { role: 'quit', label: 'Выход' }] },
     { label: 'Вид', submenu: [{ role: 'zoomIn', label: 'Крупнее' }, { role: 'zoomOut', label: 'Мельче' }, { role: 'resetZoom', label: 'Сбросить масштаб' }, { role: 'togglefullscreen', label: 'Полный экран' }, { role: 'toggleDevTools', label: 'Инструменты разработчика' }] },
-    { label: 'Справка', submenu: [{ label: 'Репозиторий проекта', click: () => shell.openExternal('https://github.com/zigorminsk-debug/Watch-hub') }] },
+    {
+      label: 'Справка',
+      submenu: [
+        ...[
+          ['Внедрение по шагам', 'setup'], ['Вопросы и ответы', 'faq'], ['Руководство администратора', 'guide'],
+          ['Форматы данных', 'data_format'], ['Механизмы выявления', 'detection'], ['Правовые требования', 'legal'],
+        ].map(([label, tab], i) => ({ label, accelerator: i === 1 ? 'Shift+F1' : undefined, click: (m, w) => (w || BrowserWindow.getAllWindows()[0])?.webContents.send('help', tab) })),
+        { type: 'separator' },
+        { label: 'Репозиторий проекта', click: () => shell.openExternal('https://github.com/zigorminsk-debug/Watch-hub') },
+      ],
+    },
   ]));
 
   createWindow();

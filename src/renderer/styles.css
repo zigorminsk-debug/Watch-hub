@@ -119,3 +119,57 @@ svg text { fill: var(--muted); font-size: 10px; }
 .form-grid input, .form-grid select { width: 100%; }
 .check { display: flex; gap: 8px; align-items: center; margin: 10px 0 0; font-size: 13px; color: var(--text); }
 .check input { width: auto; }
+
+/* ---------- Справка (v0.7.2) ---------- */
+.help-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.htab { background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 7px 14px; cursor: pointer; font: inherit; }
+.htab:hover { border-color: var(--accent); }
+.htab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.help-layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 20px; align-items: start; }
+.help-toc { position: sticky; top: 0; max-height: calc(100vh - 150px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.help-toc input { width: 100%; margin-bottom: 8px; }
+.help-toc nav a { display: block; padding: 4px 6px; border-radius: 6px; color: #cbd5e1; font-size: 12.5px; }
+.help-toc nav a:hover, .help-toc a.hit:hover { background: var(--panel2); }
+.help-toc nav a.lvl3 { padding-left: 18px; color: var(--muted); }
+.help-toc a.hit { display: block; padding: 6px; border-bottom: 1px solid var(--line); color: var(--text); }
+.help-toc a.hit span { display: block; font-size: 11.5px; }
+#helpHits:not(:empty) { margin-bottom: 10px; }
+.md { max-width: 980px; }
+.md h1 { font-size: 22px; margin-top: 0; }
+.md h2 { font-size: 18px; margin-top: 30px; padding-top: 8px; border-top: 1px solid var(--line); }
+.md h3 { font-size: 15px; margin-top: 22px; }
+.md h4 { font-size: 14px; }
+.md p, .md li { color: #cbd5e1; }
+.md code { background: #0b1224; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-family: Consolas, "Courier New", monospace; font-size: 12.5px; }
+.md pre { background: #0b1224; border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow: auto; }
+.md pre code { border: 0; padding: 0; background: none; }
+.md blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 8px 8px 0; }
+.md .md-table { overflow: auto; margin: 10px 0; }
+.md table { border-collapse: collapse; }
+.md th, .md td { border: 1px solid var(--line); padding: 6px 10px; vertical-align: top; text-align: left; }
+.md th { background: var(--panel2); }
+.md details.faq { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; background: var(--panel); }
+.md details.faq > summary { cursor: pointer; padding: 10px 14px; font-weight: 600; }
+.md details.faq[open] > summary { border-bottom: 1px solid var(--line); }
+.md details.faq > :not(summary) { margin-left: 14px; margin-right: 14px; }
+.flash { animation: whflash 1.6s ease-out; }
+@keyframes whflash { 0% { background: rgba(59,130,246,.45); } 100% { background: transparent; } }
+.setup-head { margin-bottom: 6px; }
+.setup-bar { height: 10px; margin-top: 12px; }
+.setup-group { margin: 22px 0 8px; font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.step { margin-bottom: 10px; }
+.step.done { border-color: #065f46; }
+.step-head { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.step-mark { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; background: var(--panel2); border: 1px solid var(--line); font-weight: 700; }
+.step.done .step-mark { background: var(--ok); border-color: var(--ok); color: #fff; }
+.step-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.step details { margin: 8px 0 0 40px; }
+.step details summary { cursor: pointer; color: var(--accent2); }
+.step ol { margin: 6px 0 0; padding-left: 20px; color: #cbd5e1; }
+.ok-text { color: #6ee7b7; }
+.warn-text { color: #fbbf24; }
+.setup-mini { margin-bottom: 16px; }
+.login-help { margin-top: 12px; text-align: left; }
+.login-help summary { cursor: pointer; color: var(--accent2); }
+.login-help p { margin: 6px 0; }
+@media (max-width: 1000px) { .help-layout { grid-template-columns: 1fr; } .help-toc { position: static; max-height: 260px; } }

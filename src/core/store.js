@@ -45,7 +45,7 @@ const DEFAULT_WINDOW_DAYS = 365;
 const MIN_WINDOW_DAYS = 30;
 
 /** Ключи data, которые переживают «Очистить данные», загрузку демо и восстановление из копии (настройки, а не данные). */
-const SETTINGS_KEYS = ['policy', 'connectors', 'audit', 'users', 'security', 'update', 'retention'];
+const SETTINGS_KEYS = ['policy', 'connectors', 'audit', 'users', 'security', 'update', 'retention', 'setup'];
 
 /** Граница окна (строка YYYY-MM-DD; события с ts >= границы — в окне) по времени самого нового события. */
 function windowCutoff(maxTs, windowDays) {
@@ -88,6 +88,8 @@ function emptyData() {
     update: { source: 'off', repo: 'zigorminsk-debug/Watch-hub', url: '', folder: '', autoCheck: false, lastCheck: null, lastResult: null },
     // v0.7.0: окно анализа, дней (0 — все события в памяти)
     retention: { windowDays: DEFAULT_WINDOW_DAYS },
+    // v0.7.2: ручные отметки чек-листа внедрения
+    setup: { manual: {} },
     meta: { createdAt: new Date().toISOString() },
   };
 }

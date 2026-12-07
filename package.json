@@ -1,7 +1,7 @@
 {
   "name": "watch-hub",
   "productName": "Watch-Hub",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Watch-Hub — система выявления инсайдерских рисков: утечки коммерческой информации, сговоры сотрудников, работа на конкурентов",
   "main": "src/main/main.js",
   "author": "Watch-Hub",
@@ -51,8 +51,10 @@
         "to": "docs",
         "filter": [
           "GUIDE.md",
+          "FAQ.md",
           "LEGAL.md",
-          "DATA_FORMAT.md"
+          "DATA_FORMAT.md",
+          "DETECTION_MECHANISMS.md"
         ]
       }
     ],

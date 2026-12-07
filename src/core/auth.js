@@ -33,7 +33,7 @@ const ROLES = {
 /** Метод API → требуемое право. Метод, не указанный здесь, доступен только администратору. */
 const METHOD_PERMS = {
   getState: 'view', getDashboard: 'view', listIncidents: 'view', getIncident: 'view', listFindings: 'view', listRisks: 'view',
-  getEmployee: 'view', queryEvents: 'view', getGraph: 'view', getPolicy: 'view', testText: 'view', listEmployees: 'view', listCounterparties: 'view',
+  getEmployee: 'view', queryEvents: 'view', getSetupChecklist: 'view', getGraph: 'view', getPolicy: 'view', testText: 'view', listEmployees: 'view', listCounterparties: 'view',
   listFingerprints: 'view', listWatermarks: 'view', listDbPrints: 'view', getConnectors: 'view', changePassword: 'view',
   setStatus: 'verdict', setEmployeeStatus: 'verdict',
   importFiles: 'data', addFingerprint: 'data', deleteFingerprint: 'data', extractText: 'data', ocrTest: 'data',
@@ -46,7 +46,7 @@ const METHOD_PERMS = {
 };
 
 /** Методы без сеанса: вход, состояние входа, разблокировка хранилища. */
-const PUBLIC_METHODS = ['authStatus', 'login', 'loginWindows', 'logout', 'unlockStorage'];
+const PUBLIC_METHODS = ['authStatus', 'login', 'loginWindows', 'logout', 'unlockStorage', 'getDoc'];
 
 const permFor = (method) => METHOD_PERMS[method] || 'admin';
 const can = (role, perm) => !!ROLES[role] && ROLES[role].perms.includes(perm);

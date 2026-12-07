@@ -399,3 +399,5 @@ OCR: запуск воркера ≈ 0,3 с, скан A4-формата ≈ 1,0�
 и отказ для `../../package`). `scripts/gui-help-jsdom.js` — 22 проверки в jsdom на демо (вкладки, поиск, переходы, F1). `npm test` 58/58.
 
 Подводный камень: в jsdom нет `CSS.escape` — поиск якоря сделан перебором `[id]`, а не селектором.
+
+CI #27 `47873432338` (коммит `2da30a9`) ✅: smoke `ok=True v=0.7.2 … help=[steps=16 faq=48 guide=78 f1=ok]`, `Watch-Hub-Setup-0.7.2.exe` 127.9 MB, NotSigned.

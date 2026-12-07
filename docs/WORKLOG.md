@@ -175,7 +175,7 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 ### CI
 | Запуск | Коммит | Результат |
 |---|---|---|
-| #11 | v0.4.0 — AD/LDAP, 1С | ожидается (`adsi=[expected-error: …domain…]`) |
+| #11 | v0.4.0 — AD/LDAP, 1С (`5a51985`) | ✅ `47733501892`: `ok=True v=0.4.0 events=5857 incidents=61 findings=7 highRisk=6 storage=sqlite restart=0/5857 adsi=[expected-error: …FindAll… domain either does not exist…]` — ADSI-скрипт синтаксически корректен и дошёл до запроса к домену; Setup 116.1 MB, NotSigned |
 
 ### Что дальше (рекомендуемый порядок)
 1. P2 «Анализ»: дробление закупок под порог тендера (данные 1С), сезонность UEBA, сообщества в графе, OCR (tesseract.js).

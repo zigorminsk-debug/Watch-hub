@@ -144,7 +144,7 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 | Запуск | Коммит | Результат |
 |---|---|---|
 | [#8 47731385665](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47731385665) | 4d97ffa — v0.3.0 SQLite + инкрементальный анализ | ✅ test (25/25), ✅ build-windows; smoke `ok=True v=0.3.0 events=5857 incidents=61 findings=7 storage=sqlite restart=0/5857`, 12 экранов, 116 МБ |
-| #9 | подготовка подписи кода + шаг проверки подписи | ожидается: `Signing: секрет не задан`, `Signature: NotSigned` |
+| [#9 47731746978](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47731746978) | 3fb4e83 — подготовка подписи кода + проверка подписи | ✅; аннотации `Signing: секрет CSC_LINK не задан`, `Signature: Watch-Hub-Setup-0.3.0.exe: NotSigned` (ожидаемо), smoke `ok=True storage=sqlite restart=0/5857` |
 
 ### Что дальше (рекомендуемый порядок)
 1. P2 «Данные»: синхронизация сотрудников из AD/LDAP, импорт 1С.

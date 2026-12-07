@@ -374,4 +374,4 @@ OCR: запуск воркера ≈ 0,3 с, скан A4-формата ≈ 1,0�
 ### CI
 | Запуск | Коммит | Результат |
 |---|---|---|
-| [#23 47863891387](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47863891387) | 1b82b42 — v0.7.1 | ✅ test (55/55), ✅ build (`Watch-Hub-Setup-0.7.1.exe`, 127,9 МБ; `installer.nsh` скомпилирован), `Uninstall: reinstall=kept silent=kept(exit 0) delete-app-data=removed(exit 0)`, смоук без ошибок |
+| [#24 47863891387](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47863891387) | 1b82b42 — v0.7.1 | ✅ test (55/55), ✅ build (`Watch-Hub-Setup-0.7.1.exe`, 127,9 МБ; `installer.nsh` скомпилирован), `Uninstall: reinstall=kept silent=kept(exit 0) delete-app-data=removed(exit 0)`, смоук без ошибок |

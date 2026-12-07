@@ -113,8 +113,11 @@ class OcrService {
       };
       if (workerPath) opts.workerPath = workerPath;
       // createWorker при ошибке загрузки модели может не завершиться — страхуемся таймаутом
-      const w = await withTimeout(T.createWorker(langs.split('+'), 1 /* OEM LSTM_ONLY */, opts), 60e3, 'Запуск OCR не завершился за 60 с');
-      if (initError) { try { await w.terminate(); } catch (_) { /* уже остановлен */ } throw initError; }
+      let w;
+      try {
+        w = await withTimeout(T.createWorker(langs.split('+'), 1 /* OEM LSTM_ONLY */, opts), 60e3, 'Запуск OCR не завершился за 60 с');
+      } catch (e) { throw toError(initError || e, 'Запуск OCR'); }
+      if (initError) { try { await w.terminate(); } catch (_) { /* уже остановлен */ } throw toError(initError, 'Запуск OCR'); }
       this.worker = w;
       this.workerLangs = langs;
       return w;
@@ -143,7 +146,8 @@ class OcrService {
         this.stats.recognized++;
         this.stats.ms += ms;
         return { text: cleanOcrText(r.data.text), confidence: Math.round(r.data.confidence || 0), ms };
-      } catch (e) {
+      } catch (e0) {
+        const e = toError(e0);
         this.stats.failed++;
         if (/превышено время/.test(e.message)) await this.close(); // зависший воркер — пересоздать
         throw e;
@@ -162,6 +166,16 @@ class OcrService {
     this.workerLangs = '';
     if (w) { try { await withTimeout(w.terminate(), 10e3, 'terminate'); } catch (_) { /* игнор */ } }
   }
+}
+
+/** tesseract.js отклоняет промисы строками (ошибки сериализуются из воркера) — приводим к Error с понятным текстом. */
+function toError(e, prefix = 'OCR') {
+  if (e instanceof Error) return e;
+  let msg = '';
+  if (typeof e === 'string') msg = e;
+  else if (e && typeof e === 'object') msg = e.message || e.error || (() => { try { return JSON.stringify(e); } catch (_) { return String(e); } })();
+  else msg = String(e);
+  return new Error(`${prefix}: ${String(msg || 'неизвестная ошибка').replace(/^Error:\s*/, '')}`);
 }
 
 function withTimeout(p, ms, message) {

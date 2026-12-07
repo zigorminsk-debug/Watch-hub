@@ -92,8 +92,10 @@ async function runSmokeTest() {
       result.ocr += ` eml=${imp.ocr ? imp.ocr.recognized : 0}/${imp.ocr ? imp.ocr.candidates : 0}`;
       if (!imp.ocr || imp.ocr.recognized !== 1) result.errors.push('OCR import failed: ' + JSON.stringify(imp.ocr));
     } catch (e) {
-      result.ocr = 'FAIL: ' + String(e.message).replace(/\s+/g, ' ').slice(0, 200);
-      result.errors.push('OCR failed: ' + e.message);
+      const msg = String((e && (e.message || e.error)) || e).replace(/\s+/g, ' ');
+      result.ocr = 'FAIL: ' + msg.slice(0, 300);
+      result.ocrStack = String((e && e.stack) || '').slice(0, 1500);
+      result.errors.push('OCR failed');
     }
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     w.webContents.on('console-message', (...args) => {

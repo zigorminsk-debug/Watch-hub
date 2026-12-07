@@ -214,7 +214,7 @@ OCR: запуск воркера ≈ 0,3 с, скан A4-формата ≈ 1,0�
 * В PDF не распознаются изображения CCITT G4 / JBIG2 (типичны для ч/б сканеров на 1 бит) — пропускаются с пометкой; P3 в ROADMAP.
 * Изображения внутри docx/xlsx пока не распознаются.
 * tesseract.js по умолчанию качает модели с CDN — `ocr.js` всегда передаёт локальный `langPath`; без этого в офлайн-сети `createWorker` зависает.
-* Установщик: 116,1 → ≈ 128 МБ (6 вариантов wasm-ядра ≈ 19 МБ + модели rus/eng ≈ 5,5 МБ до сжатия).
+* Установщик: 116,1 → 127,8 МБ (6 вариантов wasm-ядра ≈ 19 МБ + модели rus/eng ≈ 5,5 МБ до сжатия).
 * **Ошибка tesseract.js 7.0.0**: `createWorker` передаёт в node-`getCore` булево `lstmOnly`, а тот сравнивает его с номерами OEM —
   поэтому в Node всегда загружается не-LSTM ядро (`tesseract-core-relaxedsimd` / `-simd` / базовое). Распознаёт оно так же (LSTM-модели
   работают), но исключать эти файлы из сборки нельзя — CI #14 упал с `Cannot find module 'tesseract.js-core/tesseract-core-relaxedsimd'`.
@@ -225,7 +225,7 @@ OCR: запуск воркера ≈ 0,3 с, скан A4-формата ≈ 1,0�
 |---|---|---|
 | [#13 47738120883](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47738120883) | e276f8b — v0.5.0 | ❌ смоук: `OCR failed: undefined` — tesseract.js отклоняет промисы строками; добавлено `toError` |
 | [#14 47738567643](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47738567643) | OCR: текст ошибок | ❌ смоук: `Cannot find module 'tesseract.js-core/tesseract-core-relaxedsimd'` — не-LSTM ядра были исключены из сборки (см. выше) |
-| #15 | возвращены не-LSTM ядра | ⏳ |
+| [#15 47738996423](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47738996423) | возвращены не-LSTM ядра | ✅ test (39/39), ✅ build-windows; smoke `ok=True v=0.5.0 events=5872 incidents=61 findings=10 highRisk=6 storage=sqlite restart=0/5872 ocr=[ok 1047ms conf=93 chars=453 eml=1/1]`, 12 экранов; Setup 127.8 MB, NotSigned |
 
 ### Что дальше (рекомендуемый порядок)
 1. P2 «Платформа»: окно анализа вместо всех событий в памяти, роли и вход, шифрование БД, автообновление.

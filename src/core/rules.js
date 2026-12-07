@@ -5,6 +5,7 @@
  */
 const { analyzeText } = require('./content');
 const { matchFingerprints } = require('./fingerprint');
+const { matchDbPrints } = require('./dbprint');
 const { domainOf, domainMatches, cleanEmail, maxSeverity, bumpSeverity } = require('./util');
 
 const OUT_CHANNELS = new Set(['usb', 'print', 'cloud']);
@@ -63,17 +64,21 @@ function analyzeEvent(ev, policy, ctx) {
   const text = eventText(ev);
   const analysis = analyzeText(text, policy);
   const fps = matchFingerprints(text, ctx.fingerprints, th.fingerprintMatch || 0.3);
+  const inbound = ev.action === 'receive';
+  const dbm = matchDbPrints(text, ctx.dbPrints, th.dbMatchRows || 3);
   const recipients = (ev.to || []).map((r) => classifyRecipient(r, policy, ctx));
+  const sender = ev.from ? classifyRecipient(ev.from, policy, ctx) : null;
   const urlClass = ev.url ? classifyUrl(ev.url, policy) : null;
 
-  const extRecipients = recipients.filter((r) => r.kind !== 'internal');
-  const personal = recipients.filter((r) => r.kind === 'personal');
-  const competitor = recipients.filter((r) => r.kind === 'competitor');
+  // Для входящего письма получатели — коллеги и копии; наружу ничего не уходит
+  const extRecipients = inbound ? [] : recipients.filter((r) => r.kind !== 'internal');
+  const personal = extRecipients.filter((r) => r.kind === 'personal');
+  const competitor = extRecipients.filter((r) => r.kind === 'competitor');
   const outbound = extRecipients.length > 0 || OUT_CHANNELS.has(ev.channel) ||
     (urlClass && ['cloud', 'competitor', 'webmail', 'messenger'].includes(urlClass.kind) && ev.action === 'upload');
 
   const cats = analysis.categories;
-  const sensitive = !!cats.trade_secret || fps.length > 0 || analysis.honeytokens.length > 0;
+  const sensitive = !!cats.trade_secret || fps.length > 0 || analysis.honeytokens.length > 0 || dbm.length > 0;
   const afterHours = isAfterHours(ev.ts, policy);
   const incidents = [];
   const add = (rule, severity, title, details) => incidents.push({ rule, severity, title, details });
@@ -90,6 +95,24 @@ function analyzeEvent(ev, policy, ctx) {
     const sev = outbound ? (competitor.length || personal.length ? 'critical' : 'high') : 'low';
     add('FINGERPRINT', sev, outbound ? 'Эталонный документ покидает периметр' : 'Перемещение эталонного документа внутри компании',
       `Совпадение с «${top.name}» ${(top.similarity * 100).toFixed(0)}% (утекло ${(top.covered * 100).toFixed(0)}% документа)`);
+  }
+
+  // Фрагмент защищаемой базы данных
+  if (dbm.length) {
+    const top = dbm[0];
+    const big = top.rowsMatched >= 50 || top.rowsMatched >= top.total * 0.5;
+    const sev = outbound ? (big || competitor.length || personal.length ? 'critical' : 'high') : inbound ? 'low' : 'medium';
+    add('DB_LEAK', sev, outbound ? 'Вывод записей защищаемой базы данных' : inbound ? 'Получены записи защищаемой базы данных' : 'Перемещение записей защищаемой базы данных',
+      `База «${top.name}»: найдено ${top.rowsMatched} из ${top.total} записей (по уникальным полям: ${top.strongRows})`);
+  }
+
+  // Входящая переписка с конкурентом / рекрутерами
+  if (inbound && sender && sender.kind === 'competitor') {
+    add('COMPETITOR_INBOUND', cats.job_search ? 'medium' : 'low', cats.job_search ? 'Предложение о работе от конкурента' : 'Входящее письмо от конкурента',
+      `${sender.competitor}: ${sender.addr}`);
+  }
+  if (inbound && cats.job_search && sender && sender.kind !== 'internal') {
+    add('JOB_SEARCH_MAIL', 'medium', 'Входящая переписка о трудоустройстве', `От: ${sender.addr}; термины: ${cats.job_search.hits.join(', ')}`);
   }
 
   // Конфиденциальное → личная почта / конкурент
@@ -150,7 +173,7 @@ function analyzeEvent(ev, policy, ctx) {
   // Лексика: откаты / сговор / работа на конкурента / нелояльность
   if (cats.kickback) add('KICKBACK_LEXICON', 'high', 'Лексика откатов/коррупции', `Термины: ${cats.kickback.hits.join(', ')}`);
   if (cats.conspiracy) {
-    const internalPeers = recipients.filter((r) => r.kind === 'internal');
+    const internalPeers = inbound ? [] : recipients.filter((r) => r.kind === 'internal');
     add('CONSPIRACY_LEXICON', internalPeers.length ? 'high' : 'medium', 'Конспиративная лексика (уход от контроля)',
       `Термины: ${cats.conspiracy.hits.join(', ')}${internalPeers.length ? '; внутренние адресаты: ' + internalPeers.map((r) => r.user || r.addr).join(', ') : ''}`);
   }
@@ -160,14 +183,14 @@ function analyzeEvent(ev, policy, ctx) {
   // Нерабочее время усиливает «выводящие» инциденты
   if (afterHours && outbound) {
     for (const inc of incidents) {
-      if (['FINGERPRINT', 'SECRET_TO_PERSONAL', 'USB_COPY', 'CLOUD_UPLOAD', 'MASS_PII', 'COMPETITOR_CONTACT'].includes(inc.rule)) {
+      if (['FINGERPRINT', 'DB_LEAK', 'SECRET_TO_PERSONAL', 'USB_COPY', 'CLOUD_UPLOAD', 'MASS_PII', 'COMPETITOR_CONTACT'].includes(inc.rule)) {
         inc.severity = bumpSeverity(inc.severity);
         inc.details += ' • в нерабочее время';
       }
     }
   }
 
-  return { analysis, fingerprints: fps, recipients, urlClass, outbound, sensitive, afterHours, incidents };
+  return { analysis, fingerprints: fps, dbMatches: dbm, recipients, sender, inbound, urlClass, outbound, sensitive, afterHours, incidents };
 }
 
 function fmtBytes(b) {

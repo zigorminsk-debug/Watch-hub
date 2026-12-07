@@ -11,7 +11,12 @@ const path = require('path');
 const { defaultPolicy } = require('./defaults');
 
 function emptyData() {
-  return { policy: defaultPolicy(), employees: [], counterparties: [], deals: [], events: [], fingerprints: [], incidentStatus: {}, watermarks: [], meta: { createdAt: new Date().toISOString() } };
+  return {
+    policy: defaultPolicy(), employees: [], counterparties: [], deals: [], events: [], fingerprints: [], dbPrints: [],
+    incidentStatus: {}, watermarks: [], audit: [],
+    connectors: { imap: { host: '', port: 993, security: 'tls', user: '', passwordEnc: '', mailbox: 'INBOX', rejectUnauthorized: true, maxPerSync: 500, autoMinutes: 0, lastUid: 0, uidValidity: null, lastSync: null, lastResult: null } },
+    meta: { createdAt: new Date().toISOString() },
+  };
 }
 
 class Store {
@@ -30,6 +35,7 @@ class Store {
           const base = emptyData();
           const merged = { ...base, ...d };
           merged.policy = { ...base.policy, ...(d.policy || {}), thresholds: { ...base.policy.thresholds, ...((d.policy || {}).thresholds || {}) } };
+          merged.connectors = { ...base.connectors, ...(d.connectors || {}), imap: { ...base.connectors.imap, ...((d.connectors || {}).imap || {}) } };
           return merged;
         }
       } catch (e) {
@@ -53,9 +59,9 @@ class Store {
   }
 
   clear() {
-    const policy = this.data.policy;
+    const { policy, connectors, audit } = this.data;
     this.data = emptyData();
-    this.data.policy = policy;
+    Object.assign(this.data, { policy, connectors, audit });
     this.save();
   }
 }

@@ -16,11 +16,47 @@ const watermark = require('./watermark');
 const { buildReport } = require('./report');
 const { defaultPolicy } = require('./defaults');
 const { dayKey } = require('./util');
+const { makeDbPrint, matchDbPrints } = require('./dbprint');
+const { parseCsv, parseEml, normalizeEvent } = require('./importers');
+const { decodeBuffer } = require('./extract');
+const { ImapClient } = require('./imap');
+const os = require('os');
+
+/** Хранение секретов по умолчанию (браузерный режим/тесты): только обфускация. В Electron — DPAPI (safeStorage). */
+const plainSecrets = {
+  mode: 'obfuscated',
+  encrypt: (s) => 'b64:' + Buffer.from(String(s), 'utf8').toString('base64'),
+  decrypt: (s) => (String(s).startsWith('b64:') ? Buffer.from(String(s).slice(4), 'base64').toString('utf8') : ''),
+};
+
+// Действия, попадающие в журнал аналитика: метод → краткое описание
+const AUDITED = {
+  loadDemo: () => 'Загружены демо-данные',
+  clearData: () => 'Данные очищены',
+  setStatus: (a) => `Вердикт ${a.id}: ${a.status}${a.comment ? ' — ' + String(a.comment).slice(0, 120) : ''}`,
+  setEmployeeStatus: (a) => `Статус сотрудника ${a.login}: ${a.status}`,
+  savePolicy: () => 'Политики изменены',
+  resetPolicy: () => 'Политики сброшены к стандартным',
+  importFiles: (a, r) => `Импорт файлов (${(a.files || []).map((f) => f.name).join(', ').slice(0, 200)}): +${r.added} событий`,
+  addFingerprint: (a, r) => `Добавлен эталон «${r.name}»`,
+  deleteFingerprint: (a) => `Удалён эталон ${a.id}`,
+  addDbPrint: (a, r) => `Добавлена защищаемая база «${r.name}» (${r.rows} строк)`,
+  deleteDbPrint: (a) => `Удалена защищаемая база ${a.id}`,
+  watermarkCreate: (a, r) => `Созданы помеченные копии «${a.docName || ''}» для: ${r.copies.map((c) => c.recipient).join(', ')}`,
+  watermarkDecode: (a, r) => `Проверка меток: ${[...r.zeroWidth, ...r.homoglyph].map((x) => x.record ? x.record.recipient : 'код ' + x.code).join(', ') || 'не найдено'}`,
+  exportReport: () => 'Выгружен HTML-отчёт',
+  exportData: () => 'Выгружена резервная копия данных',
+  saveImapSettings: (a) => `Настройки IMAP: ${a.settings && a.settings.user}@${a.settings && a.settings.host}`,
+  imapSync: (a, r) => `Синхронизация IMAP: получено ${r.fetched}, новых событий ${r.added}`,
+};
 
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
 
-function createApi(dataDir) {
+function createApi(dataDir, options = {}) {
   const store = new Store(dataDir);
+  const secrets = options.secrets || plainSecrets;
+  const actor = options.actor || (() => { try { return os.userInfo().username; } catch (_) { return 'unknown'; } })();
+  let syncing = false;
   let cache = null;
   const invalidate = () => { cache = null; };
   const result = () => {
@@ -34,14 +70,15 @@ function createApi(dataDir) {
       const x = d();
       return {
         companyName: x.policy.companyName,
-        counts: { events: x.events.length, employees: x.employees.length, counterparties: x.counterparties.length, deals: x.deals.length, fingerprints: x.fingerprints.length, watermarks: x.watermarks.length },
+        counts: { events: x.events.length, employees: x.employees.length, counterparties: x.counterparties.length, deals: x.deals.length, fingerprints: x.fingerprints.length, dbPrints: (x.dbPrints || []).length, watermarks: x.watermarks.length },
         dataFile: store.file,
         updatedAt: (x.meta || {}).updatedAt,
       };
     },
 
     loadDemo() {
-      store.replace(generateDemo());
+      const keep = { connectors: d().connectors, audit: d().audit };
+      store.replace({ ...generateDemo(), ...keep });
       invalidate();
       return api.getState();
     },
@@ -118,7 +155,7 @@ function createApi(dataDir) {
         if (res.incidents.length) daily[k].risky++;
       }
       const contacts = {};
-      for (const { res } of items) for (const rc of res.recipients) {
+      for (const { res } of items) for (const rc of (res.inbound ? (res.sender ? [res.sender] : []) : res.recipients)) {
         const key = rc.user || rc.addr;
         contacts[key] = contacts[key] || { id: key, kind: rc.kind, count: 0 };
         contacts[key].count++;
@@ -177,11 +214,11 @@ function createApi(dataDir) {
     },
 
     testText({ text }) {
-      return { analysis: analyzeText(text, d().policy), fingerprints: matchFingerprints(text, d().fingerprints, 0.05) };
+      return { analysis: analyzeText(text, d().policy), fingerprints: matchFingerprints(text, d().fingerprints, 0.05), dbMatches: matchDbPrints(text, d().dbPrints || [], 1) };
     },
 
     importFiles({ files }) {
-      const res = importFiles(files || []);
+      const res = importFiles(files || [], d().policy);
       const x = d();
       const ids = new Set(x.events.map((e) => e.id));
       let added = 0;
@@ -198,7 +235,7 @@ function createApi(dataDir) {
       x.events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
       store.save();
       invalidate();
-      return { added, duplicates: res.events.length - added, employees: res.employees.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors };
+      return { added, duplicates: res.events.length - added, employees: res.employees.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors, stats: res.stats };
     },
 
     listEmployees() {
@@ -263,6 +300,123 @@ function createApi(dataDir) {
 
     listWatermarks() { return d().watermarks.slice().reverse(); },
 
+    // ---------- Защищаемые базы данных (отпечатки выгрузок) ----------
+    listDbPrints() { return (d().dbPrints || []).map((p) => ({ id: p.id, name: p.name, rows: p.rows, columns: p.columns, createdAt: p.createdAt })); },
+
+    addDbPrint({ name, base64, text }) {
+      const csv = base64 ? decodeBuffer(Buffer.from(base64, 'base64')) : String(text || '');
+      const rows = parseCsv(csv);
+      if (rows.length < 3) throw new Error('В CSV меньше 3 строк данных');
+      const p = makeDbPrint(String(name || 'База').replace(/\.[^.]+$/, ''), rows);
+      d().dbPrints = d().dbPrints || [];
+      d().dbPrints.push(p);
+      store.save();
+      invalidate();
+      return { id: p.id, name: p.name, rows: p.rows, columns: p.columns };
+    },
+
+    deleteDbPrint({ id }) {
+      d().dbPrints = (d().dbPrints || []).filter((p) => p.id !== id);
+      store.save();
+      invalidate();
+      return { ok: true };
+    },
+
+    // ---------- Журнал действий аналитика ----------
+    listAudit({ limit = 200 } = {}) { return (d().audit || []).slice(-limit).reverse(); },
+
+    // ---------- Коннектор IMAP (журналирующий ящик) ----------
+    getConnectors() {
+      const c = { ...d().connectors.imap };
+      const hasPassword = !!c.passwordEnc;
+      delete c.passwordEnc;
+      return { imap: { ...c, hasPassword }, secretsMode: secrets.mode, syncing };
+    },
+
+    saveImapSettings({ settings }) {
+      const cur = d().connectors.imap;
+      const s = settings || {};
+      const next = { ...cur };
+      for (const k of ['host', 'user', 'mailbox', 'security']) if (s[k] !== undefined) next[k] = String(s[k]).trim();
+      for (const k of ['port', 'maxPerSync', 'autoMinutes']) if (s[k] !== undefined && s[k] !== '') next[k] = Math.max(0, Number(s[k]) || 0);
+      if (s.rejectUnauthorized !== undefined) next.rejectUnauthorized = !!s.rejectUnauthorized;
+      if (s.password) next.passwordEnc = secrets.encrypt(s.password);
+      if (next.host !== cur.host || next.user !== cur.user || next.mailbox !== cur.mailbox) { next.lastUid = 0; next.uidValidity = null; }
+      d().connectors.imap = next;
+      store.save();
+      return api.getConnectors();
+    },
+
+    async imapTest({ settings } = {}) {
+      const c = { ...d().connectors.imap, ...(settings || {}) };
+      const password = (settings && settings.password) || secrets.decrypt(d().connectors.imap.passwordEnc || '');
+      if (!c.host || !c.user || !password) throw new Error('Укажите сервер, логин и пароль');
+      const cli = new ImapClient({ host: c.host, port: Number(c.port) || 993, security: c.security, user: c.user, password, mailbox: c.mailbox || 'INBOX', rejectUnauthorized: c.rejectUnauthorized !== false });
+      try {
+        const greeting = await cli.connect();
+        await cli.login();
+        const info = await cli.select(c.mailbox || 'INBOX');
+        return { ok: true, greeting: String(greeting).slice(0, 120), ...info };
+      } finally { await cli.logout().catch(() => {}); }
+    },
+
+    async imapSync({ maxMessages } = {}) {
+      if (syncing) throw new Error('Синхронизация уже выполняется');
+      const c = d().connectors.imap;
+      const password = secrets.decrypt(c.passwordEnc || '');
+      if (!c.host || !c.user || !password) throw new Error('Коннектор IMAP не настроен');
+      syncing = true;
+      const cli = new ImapClient({ host: c.host, port: Number(c.port) || 993, security: c.security, user: c.user, password, mailbox: c.mailbox || 'INBOX', rejectUnauthorized: c.rejectUnauthorized !== false });
+      const result = { fetched: 0, added: 0, errors: 0, remaining: 0 };
+      try {
+        await cli.connect();
+        await cli.login();
+        const info = await cli.select(c.mailbox || 'INBOX');
+        if (c.uidValidity && info.uidValidity && c.uidValidity !== info.uidValidity) c.lastUid = 0; // ящик пересоздан
+        c.uidValidity = info.uidValidity;
+        const all = await cli.searchUidsAfter(c.lastUid || 0);
+        const limit = Number(maxMessages) || c.maxPerSync || 500;
+        const uids = all.slice(0, limit);
+        result.remaining = all.length - uids.length;
+        const ids = new Set(d().events.map((e) => e.id));
+        for (let i = 0; i < uids.length; i += 25) {
+          const batch = await cli.fetchRaw(uids.slice(i, i + 25));
+          for (const m of batch) {
+            result.fetched++;
+            try {
+              const ev = parseEml(m.raw.toString('latin1'));
+              if (!ev.id) delete ev.id;
+              const n = normalizeEvent({ ...ev, source: 'imap', imapUid: m.uid });
+              if (!ids.has(n.id)) { d().events.push(n); ids.add(n.id); result.added++; }
+            } catch (_) { result.errors++; }
+            if (m.uid > (c.lastUid || 0)) c.lastUid = m.uid;
+          }
+        }
+        d().events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+        c.lastSync = new Date().toISOString();
+        c.lastResult = { ...result, at: c.lastSync };
+        store.save();
+        invalidate();
+        return result;
+      } catch (e) {
+        c.lastResult = { error: e.message, at: new Date().toISOString() };
+        store.save();
+        throw e;
+      } finally {
+        syncing = false;
+        await cli.logout().catch(() => {});
+      }
+    },
+
+    /** Вызывается таймером главного процесса раз в минуту: синхронизирует, если подошёл срок. */
+    async imapAutoTick() {
+      const c = d().connectors.imap;
+      if (!c.autoMinutes || !c.host || !c.passwordEnc || syncing) return null;
+      const last = c.lastSync ? new Date(c.lastSync).getTime() : 0;
+      if (Date.now() - last < c.autoMinutes * 60e3) return null;
+      return api.imapSync({}).catch((e) => ({ error: e.message }));
+    },
+
     exportReport() {
       return { html: buildReport(result(), d()), filename: 'watchhub-report-' + new Date().toISOString().slice(0, 10) + '.html' };
     },
@@ -271,6 +425,25 @@ function createApi(dataDir) {
       return { json: JSON.stringify(d(), null, 1), filename: 'watchhub-backup-' + new Date().toISOString().slice(0, 10) + '.json' };
     },
   };
+
+  // Обёртка журнала действий аналитика
+  const audit = (method, arg, res) => {
+    try {
+      d().audit = d().audit || [];
+      d().audit.push({ ts: new Date().toISOString(), actor, action: method, details: AUDITED[method](arg || {}, res || {}) });
+      if (d().audit.length > 5000) d().audit.splice(0, d().audit.length - 5000);
+      store.save();
+    } catch (_) { /* журнал не должен ломать основное действие */ }
+  };
+  for (const m of Object.keys(AUDITED)) {
+    const orig = api[m];
+    api[m] = (arg) => {
+      const r = orig(arg);
+      if (r && typeof r.then === 'function') return r.then((x) => { audit(m, arg, x); return x; });
+      audit(m, arg, r);
+      return r;
+    };
+  }
 
   return api;
 }

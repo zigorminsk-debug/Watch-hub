@@ -1,0 +1,6 @@
+1794913200.123    120 10.0.0.15 TCP_MISS/200 15320 GET http://www.onliner.by/ ivanov HIER_DIRECT/178.124.1.1 text/html
+1794913260.456     80 10.0.0.15 TCP_TUNNEL/200 4521 CONNECT rabota.by:443 ivanov HIER_DIRECT/1.1.1.1 -
+1794913320.789     95 10.0.0.15 TCP_TUNNEL/200 3800 CONNECT rabota.by:443 ivanov HIER_DIRECT/1.1.1.1 -
+1794916800.001   2300 10.0.0.22 TCP_MISS/200 512 POST https://disk.yandex.ru/upload WATCHCO\kozlov HIER_DIRECT/5.5.5.5 application/json
+1794916860.002     60 10.0.0.31 TCP_MISS/200 9000 GET http://konkurent-plus.by/prices - HIER_DIRECT/6.6.6.6 text/html
+1794916900.003     10 10.0.0.31 TCP_DENIED/407 3900 GET http://example.com/ - HIER_NONE/- text/html

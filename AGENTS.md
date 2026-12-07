@@ -65,7 +65,12 @@ gh run list --limit 5                   # состояние CI
 | Поведенческие метрики | `src/core/behavior.js` |
 | Сговоры, аффилированность, закупки | `src/core/graph.js` |
 | Скоринг и группы риска | `src/core/engine.js` |
-| Импорт форматов | `src/core/importers.js`, `src/core/extract.js` |
+| Импорт форматов | `src/core/importers.js`, `src/core/extract.js`, `src/core/pdf.js`, `src/core/weblogs.js` |
+| Отпечатки выгрузок БД (DB_LEAK) | `src/core/dbprint.js` |
+| IMAP-коннектор | `src/core/imap.js` (протокол), `src/core/api.js` → `imapSync` (логика), `src/main/main.js` (DPAPI, таймер) |
+| Журнал действий аналитика | `src/core/api.js` → `AUDITED` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/helpers/make-pdf.js` |
+| Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |
 | Экраны GUI | `src/renderer/app.js`, `styles.css`, `index.html` |

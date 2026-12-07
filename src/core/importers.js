@@ -5,8 +5,22 @@
  */
 const { extractText, decodeBuffer } = require('./extract');
 const { fnv1a, cleanEmail } = require('./util');
+const { parseWebLog, detectWebLog } = require('./weblogs');
 
-const LIST_FIELDS = new Set(['to', 'cc', 'emails', 'personalEmails', 'phones', 'domains', 'bankAccounts', 'relatives', 'keywords']);
+const LIST_FIELDS = new Set(['to', 'cc', 'emails', 'personalEmails', 'phones', 'domains', 'bankAccounts', 'relatives', 'keywords', 'ips', 'hosts']);
+
+// Синонимы колонок в выгрузках сторонних систем (прокси, NGFW, DLP, почтовые трекинг-логи)
+const HEADER_ALIASES = {
+  timestamp: 'ts', datetime: 'ts', date: 'ts', time: 'ts', 'дата': 'ts', 'время': 'ts', 'дата и время': 'ts',
+  username: 'user', 'user name': 'user', login: 'user', account: 'user', 'пользователь': 'user', 'логин': 'user',
+  sender: 'from', 'sender-address': 'from', 'отправитель': 'from',
+  recipients: 'to', recipient: 'to', 'recipient-address': 'to', 'получатели': 'to', 'получатель': 'to',
+  'message-subject': 'subject', 'тема': 'subject',
+  uri: 'url', 'request url': 'url', 'адрес': 'url',
+  'client ip': 'ip', 'source ip': 'ip', 'src ip': 'ip', 'c-ip': 'ip', 'ip-адрес': 'ip',
+  'total-bytes': 'bytes', size: 'bytes', 'размер': 'bytes',
+  computer: 'host', hostname: 'host', 'компьютер': 'host',
+};
 const CHANNELS = new Set(['email', 'messenger', 'web', 'cloud', 'usb', 'print', 'file', 'logon', 'phone']);
 
 // ---------- CSV ----------
@@ -33,7 +47,14 @@ function parseCsv(text) {
   row.push(cell);
   if (row.some((c) => c !== '')) rows.push(row);
   if (!rows.length) return [];
-  const headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, ''));
+  let headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, ''));
+  const hs = new Set(headers);
+  const isReference = (hs.has('login') && (hs.has('department') || hs.has('name'))) || (hs.has('manager') && hs.has('supplier')) ||
+    (hs.has('name') && (hs.has('director') || hs.has('unp') || hs.has('domains')));
+  if (!isReference) { // синонимы применяются только к событиям
+    const used = new Set(headers);
+    headers = headers.map((h) => { const a = HEADER_ALIASES[h.toLowerCase()]; return a && !used.has(a) ? (used.add(a), a) : h; });
+  }
   return rows.slice(1).map((r) => {
     const o = {};
     headers.forEach((h, i) => {
@@ -123,7 +144,10 @@ function parseEml(raw) {
   const h = parseMime(String(raw), out);
   const addrs = (s) => decodeWords(s || '').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(cleanEmail).filter((x) => x.includes('@'));
   const d = new Date(h.date);
+  const msgId = String(h['message-id'] || '').replace(/[<>\s]/g, '');
   return {
+    id: msgId ? 'M' + fnv1a(msgId).toString(36) : undefined,
+    messageId: msgId || undefined,
     channel: 'email',
     ts: isNaN(d) ? new Date().toISOString() : d.toISOString(),
     from: cleanEmail(decodeWords(h.from)),
@@ -144,10 +168,17 @@ function normalizeEvent(e) {
   if (typeof ev.to === 'string') ev.to = ev.to.split(/[|,;]\s*/).filter(Boolean);
   ev.to = [...(ev.to || []), ...(Array.isArray(ev.cc) ? ev.cc : [])];
   delete ev.cc;
-  const d = new Date(ev.ts || ev.timestamp || ev.date);
+  let tsRaw = ev.ts || ev.timestamp || ev.date;
+  if (typeof tsRaw === 'string') {
+    const ru = tsRaw.trim().match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/); // 20.11.2026 10:00
+    if (ru) tsRaw = `${ru[3]}-${ru[2].padStart(2, '0')}-${ru[1].padStart(2, '0')}T${(ru[4] || '0').padStart(2, '0')}:${ru[5] || '00'}:${ru[6] || '00'}`;
+    else tsRaw = tsRaw.trim().replace(/^(\d{4}-\d{2}-\d{2}) (\d)/, '$1T$2');
+    ev.ts = tsRaw;
+  }
+  const d = new Date(tsRaw);
   ev.ts = isNaN(d) ? new Date().toISOString() : (typeof ev.ts === 'string' && !/Z|[+-]\d\d:?\d\d$/.test(ev.ts) ? ev.ts : d.toISOString());
   delete ev.timestamp; delete ev.date;
-  for (const k of ['bytes', 'files', 'pages']) if (ev[k] !== undefined && ev[k] !== '') ev[k] = Number(ev[k]) || 0;
+  for (const k of ['bytes', 'files', 'pages', 'hits']) if (ev[k] !== undefined && ev[k] !== '') ev[k] = Number(ev[k]) || 0;
   if (typeof ev.attachments === 'string') ev.attachments = ev.attachments.split('|').filter(Boolean).map((n) => ({ name: n.trim() }));
   ev.attachments = ev.attachments || [];
   if (!ev.id) ev.id = 'E' + fnv1a([ev.ts, ev.user, ev.from, ev.channel, (ev.to || []).join(','), ev.subject, ev.url, ev.path].join('|')).toString(36);
@@ -159,14 +190,20 @@ function normalizeEvent(e) {
  * @param {Array<{name:string, base64?:string, text?:string}>} files
  * @returns {{events:[], employees:[], counterparties:[], deals:[], errors:[]}}
  */
-function importFiles(files) {
-  const out = { events: [], employees: [], counterparties: [], deals: [], errors: [] };
+function importFiles(files, policy) {
+  const out = { events: [], employees: [], counterparties: [], deals: [], errors: [], stats: [] };
   for (const f of files) {
     try {
       const buf = f.base64 !== undefined ? Buffer.from(f.base64, 'base64') : Buffer.from(f.text || '', 'utf8');
       const ext = String(f.name).toLowerCase().split('.').pop();
       if (ext === 'eml') {
-        out.events.push(normalizeEvent(parseEml(buf.toString('latin1'))));
+        const ev = parseEml(buf.toString('latin1'));
+        if (!ev.id) delete ev.id;
+        out.events.push(normalizeEvent(ev));
+      } else if (['log', 'txt', 'w3c'].includes(ext) || (ext !== 'json' && ext !== 'csv' && detectWebLog(decodeBuffer(buf.slice(0, 65536))))) {
+        const r = parseWebLog(decodeBuffer(buf), policy || {});
+        out.events.push(...r.events.map(normalizeEvent));
+        out.stats.push(`${f.name}: журнал прокси (${r.format}), строк ${r.lines} → событий ${r.events.length}`);
       } else if (ext === 'json') {
         const data = JSON.parse(decodeBuffer(buf));
         if (Array.isArray(data)) out.events.push(...data.map(normalizeEvent));
@@ -182,7 +219,7 @@ function importFiles(files) {
         if (kind === 'events') out.events.push(...rows.map(normalizeEvent));
         else out[kind].push(...rows);
       } else {
-        out.errors.push(`${f.name}: неподдерживаемый формат (нужен .json, .ndjson, .csv, .eml)`);
+        out.errors.push(`${f.name}: неподдерживаемый формат (нужен .json, .ndjson, .csv, .eml, .log)`);
       }
     } catch (e) {
       out.errors.push(`${f.name}: ${e.message}`);

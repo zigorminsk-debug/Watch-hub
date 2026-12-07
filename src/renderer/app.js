@@ -14,7 +14,7 @@
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
-  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', help: 'Методика и правовые аспекты' };
+  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий аналитика', help: 'Методика и правовые аспекты' };
 
   const sev = (s) => `<span class="sev ${esc(s)}">${SEV_RU[s] || esc(s)}</span>`;
   const fmtTs = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
@@ -325,7 +325,7 @@
         <div class="card"><h3>1. Создать помеченные копии документа</h3>
           <div class="small muted">Каждый получатель получает текст с уникальной невидимой меткой. Если текст «всплывёт» у конкурента или в сети — вставьте его справа, и система покажет, чья копия утекла.</div>
           <label>Название документа</label><input id="wName" style="width:100%" placeholder="Например: Прайс для дилеров Q1">
-          <label>Текст документа <a id="wLoad" class="small">(загрузить из файла txt/docx)</a><input type="file" id="wFile" accept=".txt,.docx,.odt,.html,.md" hidden></label>
+          <label>Текст документа <a id="wLoad" class="small">(загрузить из файла txt/docx/pdf)</a><input type="file" id="wFile" accept=".txt,.docx,.odt,.html,.md,.pdf" hidden></label>
           <textarea id="wText" rows="8" placeholder="Вставьте текст конфиденциального документа…"></textarea>
           <label>Методы</label>
           <label style="color:var(--text);display:inline-flex;gap:6px;margin-right:16px"><input type="checkbox" id="mZw" checked> невидимые символы</label>
@@ -383,6 +383,7 @@
   views.policies = async () => {
     const p = await call('getPolicy');
     const fps = await call('listFingerprints');
+    const dbs = await call('listDbPrints');
     const lines = (a) => esc((a || []).join('\n'));
     view.innerHTML = `
       <div class="toolbar"><button class="btn primary" id="pSave">Сохранить политики</button><button class="btn" id="pReset">Сбросить к стандартным</button><span class="spacer"></span><span class="muted small">После сохранения анализ пересчитывается автоматически</span></div>
@@ -402,7 +403,7 @@
           <div class="row"><div><label>Сайты поиска работы</label><textarea id="pJobs" rows="5">${lines(p.jobSites)}</textarea></div>
           <div><label>Веб-мессенджеры</label><textarea id="pMsg" rows="5">${lines(p.messengerWeb)}</textarea></div></div>
           <h3 style="margin-top:16px">Пороги</h3>
-          <div class="grid g3">${Object.entries(p.thresholds).map(([k, v]) => `<div><label title="${k}">${({ massObjects: 'Массовая выгрузка, объектов', usbFilesHigh: 'USB: файлов (высокий)', bytesHigh: 'Объём (высокий), байт', fingerprintMatch: 'Совпадение с эталоном (0–1)', zScore: 'Порог аномалии z', minBaselineDays: 'Мин. дней для нормы', relayWindowHours: 'Окно ретрансляции, ч', syncWindowMinutes: 'Окно синхронности, мин', dealConcentration: 'Концентрация сделок (0–1)', minDeals: 'Мин. сделок для анализа' })[k] || k}</label><input class="pTh" data-k="${k}" type="number" step="any" value="${v}" style="width:100%"></div>`).join('')}</div>
+          <div class="grid g3">${Object.entries(p.thresholds).map(([k, v]) => `<div><label title="${k}">${({ massObjects: 'Массовая выгрузка, объектов', usbFilesHigh: 'USB: файлов (высокий)', bytesHigh: 'Объём (высокий), байт', fingerprintMatch: 'Совпадение с эталоном (0–1)', zScore: 'Порог аномалии z', minBaselineDays: 'Мин. дней для нормы', relayWindowHours: 'Окно ретрансляции, ч', syncWindowMinutes: 'Окно синхронности, мин', dealConcentration: 'Концентрация сделок (0–1)', minDeals: 'Мин. сделок для анализа', dbMatchRows: 'Записей БД в событии для DB_LEAK' })[k] || k}</label><input class="pTh" data-k="${k}" type="number" step="any" value="${v}" style="width:100%"></div>`).join('')}</div>
         </div>
       </div>
       <div class="card" style="margin-top:16px"><h3>Словари (лингвистический анализ) <button class="btn sm" id="pAddDict">+ словарь</button></h3>
@@ -410,13 +411,17 @@
         <div class="grid g3" id="dicts">${(p.dictionaries || []).map(dictCard).join('')}</div></div>
       <div class="grid g2" style="margin-top:16px">
         <div class="card"><h3>Эталонные документы (цифровые отпечатки)</h3>
-          <div class="small muted">Загрузите конфиденциальные документы (txt, docx, xlsx, pptx, odt, html). Хранится только набор хешей, не сам текст.</div>
-          <p><input type="file" id="fpFile" multiple accept=".txt,.docx,.xlsx,.pptx,.odt,.ods,.html,.htm,.md,.csv"></p>
+          <div class="small muted">Загрузите конфиденциальные документы (txt, pdf, docx, xlsx, pptx, odt, html). Хранится только набор хешей, не сам текст.</div>
+          <p><input type="file" id="fpFile" multiple accept=".txt,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.html,.htm,.md,.csv"></p>
           <table>${fps.map((f) => `<tr><td>${esc(f.name)}<div class="small muted">${esc(f.category)} • ${f.words} слов • ${f.shingles} шинглов</div></td><td style="width:90px"><button class="btn sm danger" data-delfp="${f.id}">Удалить</button></td></tr>`).join('') || '<tr><td class="muted">Нет эталонов</td></tr>'}</table></div>
         <div class="card"><h3>Проверка текста политиками</h3>
           <textarea id="tText" rows="7" placeholder="Вставьте текст письма/документа для проверки…"></textarea>
           <p><button class="btn" id="tGo">Проверить</button></p><div id="tOut" class="small"></div></div>
       </div>
+      <div class="card" style="margin-top:16px"><h3>Защищаемые базы данных (отпечатки выгрузок)</h3>
+        <div class="small muted">Загрузите CSV-выгрузку из CRM, 1С, кадровой или клиентской базы (с заголовком). Для каждой записи сохраняются только солёные хеши ячеек (e-mail, телефон, номера, названия) — сами данные в Watch-Hub не хранятся. Если в письме, файле или сообщении встретятся ≥ N записей базы, создаётся инцидент <b>DB_LEAK</b>.</div>
+        <p><input type="file" id="dbFile" multiple accept=".csv,.tsv,.txt"></p>
+        <table><tr><th>База</th><th>Записей</th><th>Столбцы</th><th>Добавлена</th><th></th></tr>${dbs.map((b) => `<tr><td>${esc(b.name)}</td><td>${b.rows}</td><td class="small">${esc((b.columns || []).join(', '))}</td><td class="small muted">${fmtTs(b.createdAt)}</td><td style="width:90px"><button class="btn sm danger" data-deldb="${b.id}">Удалить</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Нет защищаемых баз</td></tr>'}</table></div>
       <div class="card" style="margin-top:16px"><h3>Текстовые объекты (регулярные выражения, JSON)</h3>
         <textarea id="pObj" rows="10">${esc(JSON.stringify(p.textObjects, null, 2))}</textarea></div>`;
 
@@ -449,6 +454,12 @@
       go('policies');
     };
     $$('[data-delfp]').forEach((b) => b.onclick = async () => { await call('deleteFingerprint', { id: b.dataset.delfp }); go('policies'); });
+    $('#dbFile').onchange = async (e) => {
+      const files = await API.readFiles(e.target.files);
+      for (const f of files) { try { const r = await call('addDbPrint', f); toast(`База «${r.name}» добавлена: ${r.rows} записей`); } catch (_) { /* toast уже показан */ } }
+      go('policies');
+    };
+    $$('[data-deldb]').forEach((b) => b.onclick = async () => { if (confirm('Удалить отпечаток базы?')) { await call('deleteDbPrint', { id: b.dataset.deldb }); go('policies'); } });
     $('#tGo').onclick = async () => {
       const r = await call('testText', { text: $('#tText').value });
       const a = r.analysis;
@@ -458,7 +469,8 @@
         ${a.honeytokens.map((h) => `<div style="color:#f87171">• Honeytoken: ${esc(h.value)}</div>`).join('')}
         ${a.competitorMentions.map((m) => `<div>• Упоминание конкурента: ${esc(m.competitor)}</div>`).join('')}
         ${r.fingerprints.map((f) => `<div>• Эталон «${esc(f.name)}»: ${(f.similarity * 100).toFixed(0)}%</div>`).join('')}
-        ${!a.score && !r.fingerprints.length ? '<div class="muted">Совпадений нет</div>' : ''}`;
+        ${(r.dbMatches || []).map((m) => `<div style="color:#f87171">• База «${esc(m.name)}»: ${m.rowsMatched} из ${m.total} записей</div>`).join('')}
+        ${!a.score && !r.fingerprints.length && !(r.dbMatches || []).length ? '<div class="muted">Совпадений нет</div>' : ''}`;
     };
     bindCommon();
   };
@@ -476,8 +488,8 @@
     view.innerHTML = `
       <div class="grid g2">
         <div class="card"><h3>Импорт данных</h3>
-          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки) и .eml (письма)</span>
-          <input type="file" id="impFile" multiple hidden accept=".json,.ndjson,.jsonl,.csv,.tsv,.eml"></div>
+          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки), .eml (письма),<br>.log (журналы прокси: Squid, W3C/IIS/TMG, Apache/nginx combined)</span>
+          <input type="file" id="impFile" multiple hidden accept=".json,.ndjson,.jsonl,.csv,.tsv,.eml,.log,.txt,.w3c"></div>
           <div id="impOut" class="small" style="margin-top:10px"></div>
           <h3 style="margin-top:16px">Шаблоны CSV</h3>
           <div class="small muted">Разделитель «;», списки внутри ячейки — через «|». Подробно: docs/DATA_FORMAT.md</div>
@@ -505,7 +517,7 @@
       const files = await API.readFiles(fileList);
       $('#impOut').textContent = 'Импорт…';
       const r = await call('importFiles', { files });
-      $('#impOut').innerHTML = `Добавлено событий: <b>${r.added}</b> (дубликатов: ${r.duplicates}); сотрудников: ${r.employees}; контрагентов: ${r.counterparties}; сделок: ${r.deals}` + (r.errors.length ? `<div style="color:#f87171">${r.errors.map(esc).join('<br>')}</div>` : '');
+      $('#impOut').innerHTML = `Добавлено событий: <b>${r.added}</b> (дубликатов: ${r.duplicates}); сотрудников: ${r.employees}; контрагентов: ${r.counterparties}; сделок: ${r.deals}` + ((r.stats || []).length ? `<div class="muted">${r.stats.map(esc).join('<br>')}</div>` : '') + (r.errors.length ? `<div style="color:#f87171">${r.errors.map(esc).join('<br>')}</div>` : '');
       toast('Импорт завершён');
       setTimeout(() => go('data'), 1500);
     };
@@ -520,11 +532,72 @@
     $('#dExport').onclick = async () => { const r = await call('exportData'); API.save(r.filename, r.json, 'application/json'); };
     const TPL = {
       events: 'ts;user;channel;action;from;to;subject;text;attachments;url;path;device;files;bytes;pages\n2026-11-20T22:41:00;ivanov;email;send;ivanov@company.by;someone@gmail.com;Тема;Текст письма;file1.xlsx|file2.docx;;;;;1840000;\n2026-11-21T20:15:00;ivanov;usb;copy;;;;;;;D:\\Клиенты;SanDisk 64GB;214;3200000000;\n',
-      employees: 'login;name;department;position;status;emails;personalEmails;phones;relatives;address;bankAccounts\nivanov;Иванов Алексей;Продажи;Менеджер;active;ivanov@company.by;ivanov@gmail.com;+375 29 111-22-33;Иванова Мария;г. Минск, ул. Примерная, 1;\n',
+      employees: 'login;name;department;position;status;emails;personalEmails;phones;relatives;address;bankAccounts;ips;hosts\nivanov;Иванов Алексей;Продажи;Менеджер;active;ivanov@company.by;ivanov@gmail.com;+375 29 111-22-33;Иванова Мария;г. Минск, ул. Примерная, 1;;10.0.0.21;PC-SALES-07\n',
       counterparties: 'name;unp;director;phones;emails;domains;address;bankAccounts\nООО «Поставщик»;191234567;Петрова Ирина;+375 44 777-88-99;sales@supplier.by;supplier.by;г. Минск, ул. Складская, 5;\n',
       deals: 'id;date;manager;supplier;item;price;amount\nDL1;2026-11-05;petrov;ООО «Поставщик»;Профнастил С8;24.5;36750\n',
     };
     $$('[data-tpl]').forEach((b) => b.onclick = () => API.save(`watchhub-${b.dataset.tpl}-template.csv`, '\uFEFF' + TPL[b.dataset.tpl], 'text/csv;charset=utf-8'));
+  };
+
+  // =====================================================================
+  views.connectors = async () => {
+    const c = await call('getConnectors');
+    const m = c.imap;
+    const lr = m.lastResult;
+    view.innerHTML = `
+      <div class="grid g2">
+        <div class="card"><h3>Почта: журналирующий ящик (IMAP)</h3>
+          <div class="small muted">Подключите ящик, в который почтовый сервер складывает копии всей переписки (Exchange: правило журналирования / транспортное правило «Bcc»; Postfix: <code>always_bcc</code>; Яндекс 360, Google Workspace: правило пересылки). Watch-Hub читает письма <b>только на чтение</b> (EXAMINE, BODY.PEEK) и забирает лишь новые — по UID.</div>
+          <div class="row"><div style="flex:3"><label>Сервер</label><input id="iHost" style="width:100%" value="${esc(m.host)}" placeholder="mail.company.by"></div>
+            <div><label>Порт</label><input id="iPort" type="number" style="width:100%" value="${m.port}"></div></div>
+          <div class="row"><div><label>Защита</label><select id="iSec" style="width:100%">${[['tls', 'SSL/TLS (993)'], ['starttls', 'STARTTLS (143)'], ['none', 'Без шифрования (только тест)']].map(([v, t]) => `<option value="${v}" ${m.security === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+            <div><label>Папка</label><input id="iBox" style="width:100%" value="${esc(m.mailbox)}"></div></div>
+          <div class="row"><div><label>Логин</label><input id="iUser" style="width:100%" value="${esc(m.user)}" autocomplete="off"></div>
+            <div><label>Пароль ${m.hasPassword ? '<span class="muted">(сохранён)</span>' : ''}</label><input id="iPass" type="password" style="width:100%" placeholder="${m.hasPassword ? '•••••• (оставьте пустым)' : ''}" autocomplete="new-password"></div></div>
+          <div class="row"><div><label>Писем за один проход</label><input id="iMax" type="number" style="width:100%" value="${m.maxPerSync}"></div>
+            <div><label>Автосинхронизация, мин (0 — выкл.)</label><input id="iAuto" type="number" style="width:100%" value="${m.autoMinutes}"></div></div>
+          <label style="color:var(--text);display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="iCert" ${m.rejectUnauthorized ? 'checked' : ''}> проверять сертификат сервера</label>
+          <p><button class="btn primary" id="iSave">Сохранить</button> <button class="btn" id="iTest">Проверить подключение</button> <button class="btn" id="iSync">Синхронизировать сейчас</button></p>
+          <div id="iOut" class="small"></div>
+        </div>
+        <div class="card"><h3>Состояние</h3>
+          <div class="kv"><div>Последняя синхронизация</div><div>${m.lastSync ? fmtTs(m.lastSync) : '—'}</div>
+            <div>Последний UID</div><div>${m.lastUid || 0}${m.uidValidity ? ` <span class="muted small">(UIDVALIDITY ${m.uidValidity})</span>` : ''}</div>
+            <div>Результат</div><div>${lr ? (lr.error ? `<span style="color:#f87171">${esc(lr.error)}</span>` : `получено ${lr.fetched}, новых ${lr.added}${lr.remaining ? `, осталось ${lr.remaining}` : ''}${lr.errors ? `, ошибок разбора ${lr.errors}` : ''}`) : '—'}</div>
+            <div>Хранение пароля</div><div>${c.secretsMode === 'dpapi' ? 'Windows DPAPI (зашифрован для текущей учётной записи)' : '<span class="chip warn">обфускация — браузерный режим</span>'}</div></div>
+          <h3 style="margin-top:16px">Как это работает</h3>
+          <div class="small muted">Каждое письмо разбирается тем же модулем, что и импорт .eml: тема, тело, вложения (docx/xlsx/pdf…), получатели. Направление определяется автоматически: письмо от сотрудника — <b>исходящее</b>; письмо извне сотруднику — <b>входящее</b> (правила COMPETITOR_INBOUND, JOB_SEARCH_MAIL; во внешние каналы такие письма не засчитываются). Повторная загрузка одного письма исключена по Message-ID.<br><br>
+          <b>Журналы прокси</b> (Squid, W3C/IIS/TMG, Apache/nginx) и CSV-выгрузки DLP/NGFW импортируются на вкладке <a data-go="data">Данные</a>. Анонимные записи прокси привязываются к сотрудникам по полям <code>ips</code>/<code>hosts</code> справочника.</div>
+        </div>
+      </div>`;
+    bindCommon();
+    const form = () => ({ host: $('#iHost').value, port: $('#iPort').value, security: $('#iSec').value, mailbox: $('#iBox').value, user: $('#iUser').value, password: $('#iPass').value, maxPerSync: $('#iMax').value, autoMinutes: $('#iAuto').value, rejectUnauthorized: $('#iCert').checked });
+    $('#iSec').onchange = () => { $('#iPort').value = $('#iSec').value === 'tls' ? 993 : 143; };
+    $('#iSave').onclick = async () => { await call('saveImapSettings', { settings: form() }); toast('Настройки сохранены'); go('connectors'); };
+    $('#iTest').onclick = async () => {
+      $('#iOut').textContent = 'Подключение…';
+      try {
+        const r = await call('imapTest', { settings: form() });
+        $('#iOut').innerHTML = `<span style="color:#34d399">Подключено.</span> Писем в папке: ${r.exists}; UIDVALIDITY ${r.uidValidity || '—'}`;
+      } catch (e) { $('#iOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+    $('#iSync').onclick = async () => {
+      $('#iOut').textContent = 'Синхронизация…';
+      try {
+        const r = await call('imapSync', {});
+        toast(`Получено писем: ${r.fetched}, новых событий: ${r.added}`);
+        go('connectors');
+      } catch (e) { $('#iOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+  };
+
+  // =====================================================================
+  views.audit = async () => {
+    const rows = await call('listAudit', { limit: 500 });
+    view.innerHTML = `
+      <div class="card"><div class="small muted">Журнал фиксирует действия пользователей Watch-Hub: вердикты по инцидентам, изменение политик, импорт, выгрузки отчётов, проверку меток. Нужен для контроля самих аналитиков СБ («кто сторожит сторожей») и как доказательство корректности процедуры. Хранятся последние 5000 записей.</div></div>
+      <div class="card" style="margin-top:16px;padding:0"><table><tr><th style="width:150px">Время</th><th style="width:140px">Пользователь</th><th style="width:150px">Действие</th><th>Подробности</th></tr>
+      ${rows.map((a) => `<tr><td class="small">${fmtTs(a.ts)}</td><td>${esc(a.actor)}</td><td class="small muted">${esc(a.action)}</td><td>${esc(a.details)}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Записей нет</td></tr>'}</table></div>`;
   };
 
   // =====================================================================

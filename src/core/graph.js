@@ -41,10 +41,11 @@ function analyzeGraph(items, employees, policy, extra = {}) {
 
   // ---------- Построение графа ----------
   for (const { ev, res } of items) {
-    if (!ev.user || !res.recipients.length) continue;
+    const peers = res.inbound ? (res.sender ? [res.sender] : []) : res.recipients;
+    if (!ev.user || !peers.length) continue;
     const emp = employees.get(ev.user) || {};
     addNode(ev.user, { label: emp.name || ev.user, kind: 'employee', department: emp.department || '' });
-    for (const r of res.recipients) {
+    for (const r of peers) {
       const id = r.kind === 'internal' && r.user ? r.user : r.addr;
       if (!id || id === ev.user) continue;
       const remp = employees.get(id) || {};
@@ -104,7 +105,7 @@ function analyzeGraph(items, employees, policy, extra = {}) {
   const extContacts = new Map();
   for (const { ev, res } of items) {
     if (!ev.user) continue;
-    for (const r of res.recipients) {
+    for (const r of res.inbound ? (res.sender ? [res.sender] : []) : res.recipients) {
       if (!['personal', 'competitor'].includes(r.kind)) continue;
       if (!extContacts.has(r.addr)) extContacts.set(r.addr, { kind: r.kind, competitor: r.competitor, users: new Map(), sensitive: 0 });
       const c = extContacts.get(r.addr);

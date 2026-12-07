@@ -2,9 +2,10 @@
 /**
  * Извлечение текста из файлов: txt/csv/md/html/xml/json, docx/xlsx/pptx/odt/ods
  * (минимальный ZIP-ридер на zlib, без внешних зависимостей).
- * PDF и изображения (OCR) — не поддерживаются (см. docs/ROADMAP.md).
+ * PDF — через src/core/pdf.js (текстовый слой). Изображения (OCR) — не поддерживаются (см. docs/ROADMAP.md).
  */
 const zlib = require('zlib');
+const { extractPdf } = require('./pdf');
 
 function readZip(buf) {
   const files = new Map();
@@ -89,6 +90,10 @@ function extractText(name, buf) {
       else parts = ['content.xml'];
       const text = parts.map((n) => { const b = z.read(n); return b ? xmlText(b.toString('utf8')) : ''; }).join('\n');
       return { text, supported: true };
+    }
+    if (ext === 'pdf') {
+      const r = extractPdf(buf);
+      return { text: r.text, encrypted: r.encrypted || undefined, supported: true, pages: r.pages };
     }
     if (['zip'].includes(ext)) {
       const z = readZip(buf);

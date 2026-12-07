@@ -56,7 +56,7 @@
 | [#1 47724201123](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724201123) | c607eb9 — первая версия | ✅ test, ✅ build-windows; артефакт `Watch-Hub-Setup-win-x64-1` (≈116 МБ exe) |
 | [#2 47724618789](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724618789) | da57d5f — E2E smoke + docs | ✅ test, ✅ build-windows. Smoke: `ok=True events=5856 incidents=58 findings=7 highRisk=6`, все 10 экранов отрисованы, ошибок консоли нет. Предупреждение: actions на Node 20 устарели |
 | [#3 47724959714](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724959714) | обновление actions до v7/v8/v3 + README/AGENTS/ROADMAP/WORKLOG | ✅ test, ✅ build-windows, smoke `ok=True`, 116 МБ; предупреждений Node 20 больше нет |
-| #4 | запись результатов #3 в WORKLOG (только документация) | ожидается ✅ — проверить `gh run list --branch arena/c749102c-watch-hub` |
+| [#4 47725231624](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47725231624) | запись результатов #3 в WORKLOG (только документация) | ✅ test, ✅ build-windows, smoke `ok=True` |
 
 ### Проверка GUI без браузера (jsdom)
 ```bash
@@ -67,8 +67,32 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 ```
 Аналогичная проверка в реальном Electron на Windows выполняется в CI (`--smoke-test`).
 
+Готовый скрипт: `NODE_PATH=/tmp/jd/node_modules node scripts/gui-smoke-jsdom.js` (после `npm i jsdom@24` в `/tmp/jd`).
+
+---
+
+## Сессия 2 — v0.2.0 (2026-12-07): P1 «Данные и анализ»
+
+### Сделано
+| Что | Где | Проверено |
+|---|---|---|
+| Извлечение текста из PDF без зависимостей (Flate, ObjStm, ToUnicode/Identity-H, Differences/afii, WinAnsi/1251; признак `encrypted`) | `src/core/pdf.js`, ветка `pdf` в `extract.js` | тест: генератор PDF `test/helpers/make-pdf.js`, 2 варианта (обычный/ObjStm), кириллица |
+| Журналы прокси Squid / W3C / Apache, агрегация user×host×час×действие, upload по POST/PUT, отбрасывание 407 | `src/core/weblogs.js`, `importers.js` (.log/.txt/.w3c + автоопределение) | тест на `samples/squid-access.log`, `samples/w3c-proxy.log`, Apache-строки |
+| Привязка событий к сотруднику по `DOMAIN\login`, e-mail, `ips`/`hosts` справочника | `engine.js` → `resolveUser` | тест: анонимная запись 10.0.0.31 → morozov |
+| Входящие письма (`action: receive`): не считаются выводом; правила COMPETITOR_INBOUND, JOB_SEARCH_MAIL (входящее); граф — связь с отправителем | `engine.js`, `rules.js`, `graph.js`, `behavior.js` | демо: письмо HR конкурента → ivanov |
+| Отпечатки выгрузок БД + правило DB_LEAK (critical при ≥50 записей/≥50% базы или адресат личный/конкурент) | `src/core/dbprint.js`, `rules.js`, `api.js` (`addDbPrint/listDbPrints/deleteDbPrint`), «Политики» | тест: исходные данные в отпечатке отсутствуют; демо: 41/41 записей CRM у ivanov |
+| IMAP-коннектор: TLS/STARTTLS, EXAMINE (только чтение), UID-инкремент с UIDVALIDITY, дедупликация по Message-ID, автосинхронизация | `src/core/imap.js`, `api.js` (`saveImapSettings/imapTest/imapSync/imapAutoTick`), `main.js`, экран «Коннекторы» | тест с фейковым IMAP-сервером: 2 → 0 → 1 новых писем |
+| Пароль коннектора — Windows DPAPI (`safeStorage`) | `main.js` → `createApi(dir, { secrets })` | тест: пароль не встречается в файле данных и в журнале |
+| Журнал действий аналитика (вердикты, политики, импорт, отчёты, метки, коннекторы), экран «Журнал аналитика» | `api.js` → `AUDITED` | тест: `setStatus` пишет actor |
+| Синонимы колонок CSV (DLP/NGFW/Exchange-трекинг), даты `ДД.ММ.ГГГГ ЧЧ:ММ` | `importers.js` | вручную |
+| Версия 0.2.0; тесты в `test/connectors.test.js`; `npm test` = `node --test "test/**/*.test.js"` | | 19/19 ✅ |
+
+### Демо после изменений
+Новые правила в демо: `DB_LEAK` 1 (critical, ivanov), `COMPETITOR_INBOUND` 1, `JOB_SEARCH_MAIL` 2 (одно исходящее + одно входящее).
+Риск: ivanov 99, kozlov 98, sidorova 78, morozov 78, novikova 77, petrov 74, smirnov 40.
+
 ### Что дальше (рекомендуемый порядок)
-1. Коннектор IMAP/Exchange и парсеры логов прокси (P1 в ROADMAP).
-2. PDF-извлечение и отпечатки выгрузок БД.
-3. SQLite + инкрементальный анализ.
-4. Подпись установщика, роли и журнал действий аналитика.
+1. SQLite (`node:sqlite`/sql.js) + инкрементальный анализ (P1).
+2. Подпись установщика (`CSC_LINK`, `CSC_KEY_PASSWORD`) — нужен сертификат заказчика.
+3. Синхронизация из AD/LDAP, импорт 1С (P2).
+4. OCR (tesseract.js), роли и вход, шифрование всего хранилища.

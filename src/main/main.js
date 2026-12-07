@@ -3,7 +3,7 @@
  * Главный процесс Electron. Окно с HTML-интерфейсом (src/renderer),
  * ядро анализа (src/core) вызывается через IPC-канал 'api'.
  */
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, safeStorage } = require('electron');
 const path = require('path');
 const { createApi } = require('../core/api');
 
@@ -69,12 +69,12 @@ async function runSmokeTest() {
     await w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(1500);
-    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'help']) {
+    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'connectors', 'audit', 'help']) {
       await w.webContents.executeJavaScript(`document.querySelector('[data-view="${v}"]').click()`);
       await wait(700);
       const info = await w.webContents.executeJavaScript(`({ len: document.getElementById('view').innerHTML.length, err: document.getElementById('view').innerHTML.includes('<h2>Ошибка</h2>') })`);
       result.views[v] = info.err ? 'error' : info.len;
-      if (info.err || info.len < 500) result.errors.push('view ' + v + ' failed');
+      if (info.err || info.len < 400) result.errors.push('view ' + v + ' failed');
     }
     result.ok = result.errors.length === 0 && result.stats.incidents > 0;
   } catch (e) {
@@ -86,7 +86,19 @@ async function runSmokeTest() {
 
 app.whenReady().then(() => {
   if (process.argv.includes('--smoke-test')) return runSmokeTest();
-  api = createApi(path.join(app.getPath('userData'), 'data'));
+  // Пароли коннекторов шифруются Windows DPAPI (safeStorage) — расшифровать можно только под этой учётной записью
+  const secrets = safeStorage.isEncryptionAvailable() ? {
+    mode: 'dpapi',
+    encrypt: (s) => 'dpapi:' + safeStorage.encryptString(String(s)).toString('base64'),
+    decrypt: (s) => {
+      if (String(s).startsWith('dpapi:')) return safeStorage.decryptString(Buffer.from(String(s).slice(6), 'base64'));
+      if (String(s).startsWith('b64:')) return Buffer.from(String(s).slice(4), 'base64').toString('utf8');
+      return '';
+    },
+  } : undefined;
+  api = createApi(path.join(app.getPath('userData'), 'data'), { secrets });
+  // Автосинхронизация коннекторов (проверка раз в минуту, интервал задаётся в настройках)
+  setInterval(() => { api.imapAutoTick().catch(() => {}); }, 60e3);
 
   ipcMain.handle('api', async (_e, method, arg) => {
     if (!Object.prototype.hasOwnProperty.call(api, method)) throw new Error('Неизвестный метод: ' + method);

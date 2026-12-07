@@ -132,6 +132,7 @@ function defaultPolicy() {
       syncWindowMinutes: 30,    // окно синхронных действий
       dealConcentration: 0.6,   // доля сделок с одним поставщиком
       minDeals: 5,
+      dbMatchRows: 3,           // ≥N строк защищаемой базы в одном событии = выгрузка
     },
   };
 }

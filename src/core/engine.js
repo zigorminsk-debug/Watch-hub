@@ -9,9 +9,9 @@ const { analyzeGraph } = require('./graph');
 const { fnv1a, cleanEmail, domainOf, SEVERITY_WEIGHT } = require('./util');
 
 const RISK_GROUPS = {
-  leak:       { name: 'Потенциальный источник утечки', rules: ['HONEYTOKEN', 'FINGERPRINT', 'SECRET_TO_PERSONAL', 'MASS_PII', 'USB_COPY', 'CLOUD_UPLOAD', 'PRINT_SECRET', 'ENCRYPTED_ARCHIVE'] },
+  leak:       { name: 'Потенциальный источник утечки', rules: ['HONEYTOKEN', 'FINGERPRINT', 'DB_LEAK', 'SECRET_TO_PERSONAL', 'MASS_PII', 'USB_COPY', 'CLOUD_UPLOAD', 'PRINT_SECRET', 'ENCRYPTED_ARCHIVE'] },
   job:        { name: 'Ищет работу / готовится уйти', rules: ['JOB_SITE', 'JOB_SEARCH_MAIL'] },
-  competitor: { name: 'Связь с конкурентом', rules: ['COMPETITOR_CONTACT', 'COMPETITOR_WEB', 'COMPETITOR_MENTION', 'SIDE_BUSINESS_LEXICON'] },
+  competitor: { name: 'Связь с конкурентом', rules: ['COMPETITOR_CONTACT', 'COMPETITOR_INBOUND', 'COMPETITOR_WEB', 'COMPETITOR_MENTION', 'SIDE_BUSINESS_LEXICON'] },
   collusion:  { name: 'Возможный сговор', rules: ['RELAY', 'SHARED_EXT', 'UNUSUAL_LINK', 'SYNC', 'CONSPIRACY_LEXICON'] },
   corruption: { name: 'Откаты / конфликт интересов', rules: ['KICKBACK_LEXICON', 'AFFILIATION', 'DEAL_CONC', 'OVERPRICE'] },
   disloyal:   { name: 'Нелояльность', rules: ['DISLOYALTY'] },
@@ -25,10 +25,14 @@ const HALF_LIFE_DAYS = 30;
 function buildContext(data) {
   const employees = new Map();
   const emailToUser = new Map();
+  const ipToUser = new Map();
+  const hostToUser = new Map();
   for (const e of data.employees || []) {
     if (!e.login) continue;
     employees.set(e.login, e);
     for (const em of e.emails || []) emailToUser.set(cleanEmail(em), e.login);
+    for (const ip of e.ips || []) ipToUser.set(String(ip).trim(), e.login);
+    for (const h of e.hosts || []) hostToUser.set(String(h).trim().toLowerCase(), e.login);
   }
   const counterpartyByDomain = new Map();
   for (const c of data.counterparties || []) {
@@ -38,14 +42,37 @@ function buildContext(data) {
       if (d && !(data.policy.personalDomains || []).includes(d)) counterpartyByDomain.set(d, c);
     }
   }
-  return { employees, emailToUser, counterpartyByDomain, fingerprints: data.fingerprints || [] };
+  return { employees, emailToUser, ipToUser, hostToUser, counterpartyByDomain, fingerprints: data.fingerprints || [], dbPrints: data.dbPrints || [] };
 }
 
-/** Привязка события к сотруднику, если указан только адрес отправителя. */
-function resolveUser(ev, ctx) {
-  if (ev.user) return ev.user;
-  const em = cleanEmail(ev.from);
-  return ctx.emailToUser.get(em) || em || '';
+/**
+ * Привязка события к сотруднику:
+ *  1) явный user (в т.ч. DOMAIN\login, login@domain, e-mail сотрудника);
+ *  2) IP-адрес или имя компьютера из справочника (поля ips / hosts);
+ *  3) отправитель-сотрудник; 4) входящее письмо — первый получатель-сотрудник (action = receive).
+ */
+function resolveUser(raw, ctx) {
+  const ev = { ...raw };
+  let u = String(ev.user || '').trim().toLowerCase();
+  if (u) {
+    if (ctx.employees.has(u)) { ev.user = u; return ev; }
+    const bare = u.replace(/^.*\\/, '').replace(/@.*$/, '');
+    if (ctx.employees.has(bare)) { ev.user = bare; return ev; }
+    if (ctx.emailToUser.has(u)) { ev.user = ctx.emailToUser.get(u); return ev; }
+  }
+  if (ev.ip && ctx.ipToUser.has(String(ev.ip))) { ev.user = ctx.ipToUser.get(String(ev.ip)); return ev; }
+  if (ev.host && ctx.hostToUser.has(String(ev.host).toLowerCase()) && !u) { ev.user = ctx.hostToUser.get(String(ev.host).toLowerCase()); return ev; }
+  if (u) { ev.user = u; return ev; }
+  const from = cleanEmail(ev.from);
+  if (ctx.emailToUser.has(from)) { ev.user = ctx.emailToUser.get(from); return ev; }
+  if (ev.channel === 'email' || ev.channel === 'messenger') {
+    for (const t of ev.to || []) {
+      const tu = ctx.emailToUser.get(cleanEmail(t));
+      if (tu) { ev.user = tu; ev.action = ev.action && ev.action !== 'send' ? ev.action : 'receive'; return ev; }
+    }
+  }
+  ev.user = from || ev.ip || '';
+  return ev;
 }
 
 function run(data) {
@@ -58,7 +85,7 @@ function run(data) {
   const incidents = [];
   let maxTs = 0;
   for (const raw of data.events || []) {
-    const ev = { ...raw, user: resolveUser(raw, ctx) };
+    const ev = resolveUser(raw, ctx);
     const res = analyzeEvent(ev, policy, ctx);
     items.push({ ev, res });
     const t = new Date(ev.ts).getTime();

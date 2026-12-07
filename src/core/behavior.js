@@ -47,7 +47,7 @@ function analyzeBehavior(items, employees, policy) {
     if (!m.has(day)) m.set(day, emptyDay());
     const d = m.get(day);
     d.events++;
-    if (res.recipients.some((r) => r.kind !== 'internal')) d.extMessages++;
+    if (!res.inbound && res.recipients.some((r) => r.kind !== 'internal')) d.extMessages++;
     if (res.outbound) d.bytesOut += (Number(ev.bytes) || 0) / 1048576;
     if (ev.channel === 'usb') d.usbFiles += Number(ev.files) || 1;
     if (ev.channel === 'print') d.prints += Number(ev.pages) || 1;

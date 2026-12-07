@@ -1,7 +1,7 @@
 {
   "name": "watch-hub",
   "productName": "Watch-Hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Watch-Hub — система выявления инсайдерских рисков: утечки коммерческой информации, сговоры сотрудников, работа на конкурентов",
   "main": "src/main/main.js",
   "author": "Watch-Hub",
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "electron .",
     "dev:web": "node dev/server.js",
-    "test": "node --test",
+    "test": "node --test \"test/**/*.test.js\"",
     "lint": "node scripts/check-syntax.js",
     "demo:export": "node scripts/export-demo.js",
     "dist:win": "electron-builder --win nsis --x64 --publish never",

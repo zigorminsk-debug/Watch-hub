@@ -1,0 +1,7 @@
+#Software: Microsoft Forefront Threat Management Gateway
+#Version: 1.0
+#Date: 2026-11-20 09:00:00
+#Fields: date time c-ip cs-username cs-method cs-uri sc-status sc-bytes cs-bytes
+2026-11-20 09:15:02 10.0.0.15 WATCHCO\ivanov GET http://hh.ru/search/vacancy 200 20480 512
+2026-11-20 19:40:11 10.0.0.15 WATCHCO\ivanov POST https://drive.google.com/upload 200 1024 5242880
+2026-11-20 19:41:30 10.0.0.15 WATCHCO\ivanov POST https://drive.google.com/upload 200 1024 3145728

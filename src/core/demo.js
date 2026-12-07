@@ -12,6 +12,7 @@
  */
 const { prng } = require('./util');
 const { makeFingerprint } = require('./fingerprint');
+const { makeDbPrint } = require('./dbprint');
 const { defaultPolicy } = require('./defaults');
 
 const DOMAIN = 'watchco.by';
@@ -120,8 +121,17 @@ function generateDemo() {
     subject: 'Резюме — менеджер по продажам', text: 'Добрый день! Прошу рассмотреть мою кандидатуру на вакансию менеджера по продажам. Резюме во вложении. Зарплатные ожидания обсудим на собеседовании. Готов привести клиентов.',
     attachments: [{ name: 'Резюме_Иванов.docx', size: 48000, text: 'Резюме. Иванов Алексей. Опыт продаж кровельных материалов 6 лет.' }] });
   const clients = [];
-  for (let i = 0; i < 40; i++) clients.push(`ООО Клиент-${i + 1}; contact${i + 1}@client${i + 1}.by; +375 29 ${ri(100, 999)}-${ri(10, 99)}-${ri(10, 99)}`);
+  const crmRows = [];
+  for (let i = 0; i < 40; i++) {
+    const phone = `+375 29 ${ri(100, 999)}-${ri(10, 99)}-${ri(10, 99)}`;
+    clients.push(`ООО Клиент-${i + 1}; contact${i + 1}@client${i + 1}.by; ${phone}`);
+    crmRows.push({ company: `ООО Клиент-${i + 1}`, email: `contact${i + 1}@client${i + 1}.by`, phone, manager: pick(['ivanov', 'kozlov', 'volkova', 'egorova']) });
+  }
   clients.push('ООО Тест-Канарейка; canary.client@watchco-test.by; +375 29 000-00-00');
+  crmRows.push({ company: 'ООО Тест-Канарейка', email: 'canary.client@watchco-test.by', phone: '+375 29 000-00-00', manager: 'lebedev' });
+  // Входящее письмо от рекрутера конкурента (направление определяется автоматически: внешний → сотрудник)
+  add({ ts: ts(16, 11, 20), channel: 'email', from: 'hr@konkurent-plus.by', to: [mail('ivanov')],
+    subject: 'Вакансия ведущего менеджера', text: 'Алексей, добрый день! Приглашаем на собеседование. Оффер обсудим, условия лучше текущих.' });
   add({ ts: ts(24, 22, 41), user: 'ivanov', channel: 'email', from: mail('ivanov'), to: ['ivanov.a.private@gmail.com'],
     subject: 'для себя', text: 'выгрузка',
     attachments: [{ name: 'Клиентская база 2026.xlsx', size: 1840000, text: 'Клиентская база. Конфиденциально.\n' + clients.join('\n') }], bytes: 1840000 });
@@ -180,7 +190,8 @@ function generateDemo() {
     makeFingerprint('Себестоимость и маржа 2026', SECRET_DOC, 'Коммерческая тайна'),
     makeFingerprint('Стратегия развития 2027', STRATEGY_DOC, 'Коммерческая тайна'),
   ];
-  return { policy, employees, counterparties: COUNTERPARTIES, deals, events, fingerprints, incidentStatus: {}, watermarks: [] };
+  const dbPrints = [makeDbPrint('CRM: клиенты', crmRows)];
+  return { policy, employees, counterparties: COUNTERPARTIES, deals, events, fingerprints, dbPrints, incidentStatus: {}, watermarks: [] };
 }
 
 module.exports = { generateDemo, SECRET_DOC };

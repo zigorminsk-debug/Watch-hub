@@ -122,7 +122,7 @@ const AUDITED = {
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
 
 /** Справочные документы, доступные в программе (лежат в resources\\docs установленной программы). */
-const HELP_DOCS = { GUIDE: 'GUIDE.md', FAQ: 'FAQ.md', DATA_FORMAT: 'DATA_FORMAT.md', LEGAL: 'LEGAL.md', DETECTION_MECHANISMS: 'DETECTION_MECHANISMS.md' };
+const HELP_DOCS = { DEPLOYMENT: 'DEPLOYMENT.md', GUIDE: 'GUIDE.md', FAQ: 'FAQ.md', DATA_FORMAT: 'DATA_FORMAT.md', LEGAL: 'LEGAL.md', DETECTION_MECHANISMS: 'DETECTION_MECHANISMS.md' };
 
 function createApi(dataDir, options = {}) {
   const store = openStore(dataDir, { backend: options.storage, protector: options.protector });

@@ -82,7 +82,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'WatchHubInstall'
           $inst = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dest" -PassThru
           if (-not $inst.WaitForExit(300000)) { $inst.Kill(); Write-Output '::error title=Smoke test::installer timeout'; exit 1 }
-          $files = @('Watch-Hub.exe', 'resources\app.asar', 'resources\collector\Collect-WatchHubEvents.ps1', 'resources\samples\sample-mail.eml', 'resources\samples\scan-letter.eml', 'resources\samples\exchange-journal-report.eml', 'resources\docs\GUIDE.md', 'resources\docs\FAQ.md', 'resources\docs\DETECTION_MECHANISMS.md', 'resources\app.asar.unpacked\node_modules\tesseract.js-core\tesseract-core-relaxedsimd.wasm', 'resources\app.asar.unpacked\node_modules\tesseract.js-core\tesseract-core-simd.wasm', 'resources\app.asar.unpacked\node_modules\@tesseract.js-data\rus\4.0.0_best_int\rus.traineddata.gz')
+          $files = @('Watch-Hub.exe', 'resources\app.asar', 'resources\collector\Collect-WatchHubEvents.ps1', 'resources\samples\sample-mail.eml', 'resources\samples\scan-letter.eml', 'resources\samples\exchange-journal-report.eml', 'resources\docs\GUIDE.md', 'resources\docs\FAQ.md', 'resources\docs\DEPLOYMENT.md', 'resources\docs\DETECTION_MECHANISMS.md', 'resources\app.asar.unpacked\node_modules\tesseract.js-core\tesseract-core-relaxedsimd.wasm', 'resources\app.asar.unpacked\node_modules\tesseract.js-core\tesseract-core-simd.wasm', 'resources\app.asar.unpacked\node_modules\@tesseract.js-data\rus\4.0.0_best_int\rus.traineddata.gz')
           foreach ($f in $files) {
             if (-not (Test-Path (Join-Path $dest $f))) { Write-Output "::error title=Smoke test::missing $f"; exit 1 }
           }

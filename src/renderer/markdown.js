@@ -158,6 +158,19 @@
           }
           const lm = LIST_RE.exec(l);
           const lead = l.match(/^\s*/)[0].length;
+          // блок кода внутри пункта списка (с отступом)
+          const fm = /^(\s*)(```+|~~~+)/.exec(l);
+          if (fm && lead > indent) {
+            const buf = [];
+            i++;
+            for (; i < ls.length && !ls[i].trim().startsWith(fm[2]); i++) {
+              const cl = ls[i];
+              buf.push(cl.slice(0, lead).trim() ? cl : cl.slice(lead)); // убираем отступ пункта, если он есть
+            }
+            i++;
+            sub.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`);
+            continue;
+          }
           if (lm && lead > indent) { const r = list(ls, i, lead); sub.push(r.html); i = r.next; continue; }
           if (lm) break;
           if (lead > indent) { text.push(l.trim()); i++; continue; }

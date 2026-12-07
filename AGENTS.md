@@ -115,6 +115,7 @@ gh run list --limit 5                   # состояние CI
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |
 | Экраны GUI | `src/renderer/app.js`, `styles.css`, `index.html` |
+| Инструкция по внедрению | `docs/DEPLOYMENT.md` (27 шагов «Шаг N.») → `views.deploy` в `app.js`; автоматические отметки — `DEPLOY_CHECKS` (номер шага → id проверки из `getSetupChecklist`). **Меняете нумерацию шагов — обновите `DEPLOY_CHECKS`**, тест `test/help.test.js` это проверяет |
 | Справка в программе | `docs/*.md` (источник; в установщике `resources\docs`) → `api.getDoc` (белый список `HELP_DOCS`) → `src/renderer/markdown.js` → `views.help` в `app.js`; чек-лист — `api.getSetupChecklist`/`setSetupStep`; раздел руководства для F1 — `HELP_SECTIONS` в `app.js`. **Меняете название экрана или нумерацию GUIDE — проверьте `npm test` (test/help.test.js ловит битые ссылки)** |
 | Окно, меню, IPC, смоук-тест | `src/main/main.js` |
 | Установщик, иконка | `package.json` → `build`, `resources/` |

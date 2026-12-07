@@ -173,3 +173,25 @@ svg text { fill: var(--muted); font-size: 10px; }
 .login-help summary { cursor: pointer; color: var(--accent2); }
 .login-help p { margin: 6px 0; }
 @media (max-width: 1000px) { .help-layout { grid-template-columns: 1fr; } .help-toc { position: static; max-height: 260px; } }
+
+/* ---------- Инструкция по внедрению (v0.7.3) ---------- */
+#nav a.nav-deploy { color: #93c5fd; font-weight: 600; }
+.deploy-head { margin-bottom: 16px; }
+.help-layout.deploy .help-toc nav a.lvl2 { margin-top: 8px; color: var(--text); }
+.help-layout.deploy .help-toc nav a.lvl3 { padding-left: 10px; cursor: pointer; }
+.md h3[data-step] { padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-top: 28px; }
+.md h3.step-done { border-color: #065f46; }
+.md h3.step-todo { border-left: 3px solid #f59e0b; }
+.step-badge { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; margin-right: 8px; font-size: 13px; }
+.step-badge.ok { background: var(--ok); color: #fff; }
+.dstep { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin: 6px 0 12px; padding: 8px 12px;
+  border-radius: 8px; background: rgba(245, 158, 11, .08); border: 1px solid rgba(245, 158, 11, .35); font-size: 13px; }
+.dstep.done { background: rgba(16, 185, 129, .08); border-color: rgba(16, 185, 129, .35); }
+@media print {
+  body { background: #fff !important; color: #000 !important; }
+  .sidebar, .topbar, .help-toc, .deploy-head, .dstep .step-actions, .toast, #drawer { display: none !important; }
+  main, .view, .help-layout { display: block !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; height: auto !important; }
+  .md, .md p, .md li, .md td, .md th { color: #000 !important; max-width: none; }
+  .md h3[data-step], .dstep, .md th, .md pre, .md code, .md blockquote { background: #fff !important; color: #000 !important; border-color: #888 !important; }
+  .md h2, .md h3 { page-break-after: avoid; }
+}

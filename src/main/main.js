@@ -225,11 +225,12 @@ async function runSmokeTest() {
       result.views[v] = info.err ? 'error' : info.len;
       if (info.err || info.len < 400) result.errors.push('view ' + v + ' failed');
     }
-    // v0.7.2: справка — чек-лист внедрения, вопросы и ответы (раскрывающиеся), руководство с переходом к разделу по номеру
+    // v0.7.2–0.7.3: инструкция по внедрению (27 шагов, 16 с автоматической отметкой), вопросы и ответы (раскрывающиеся), руководство с переходом к разделу по номеру
     try {
       const js = (code) => w.webContents.executeJavaScript(code);
+      await js(`document.querySelector('[data-view="deploy"]').click()`); await wait(1200);
+      const steps = await js(`document.querySelectorAll('#helpDoc h3[data-step]').length + '/' + document.querySelectorAll('#helpDoc .dstep').length`);
       await js(`document.querySelector('[data-view="help"]').click()`); await wait(900);
-      const steps = await js(`document.querySelectorAll('#helpBody .step').length`);
       await js(`document.querySelector('[data-htab="faq"]').click()`); await wait(900);
       const faq = await js(`document.querySelectorAll('#helpDoc details.faq').length`);
       await js(`document.querySelector('[data-htab="guide"]').click()`); await wait(1200);
@@ -238,7 +239,7 @@ async function runSmokeTest() {
       await js(`document.getElementById('btnHelp').click()`); await wait(1200);
       const jump = await js(`(() => { const h = document.querySelector('#helpDoc [data-num="9"]'); return h ? h.textContent.slice(0, 40) : ''; })()`);
       result.help = `steps=${steps} faq=${faq} guide=${guide} f1=${jump ? 'ok' : 'fail'}`;
-      if (steps < 10 || faq < 30 || guide < 50 || !jump) result.errors.push('help: ' + result.help);
+      if (steps !== '27/16' || faq < 30 || guide < 50 || !jump) result.errors.push('help: ' + result.help);
     } catch (e) { result.help = 'FAIL: ' + e.message; result.errors.push('help: ' + e.message); }
     // Экран входа: создаём администратора, перезагружаем окно — должен появиться вход, после входа — обзор
     await api.dispatch('saveUser', { user: { login: 'smoke', name: 'Smoke', role: 'admin', password: 'Smoke-Admin-1' } });
@@ -294,7 +295,7 @@ app.whenReady().then(() => {
       label: 'Справка',
       submenu: [
         ...[
-          ['Внедрение по шагам', 'setup'], ['Вопросы и ответы', 'faq'], ['Руководство администратора', 'guide'],
+          ['Инструкция по внедрению', 'deploy'], ['Вопросы и ответы', 'faq'], ['Руководство администратора', 'guide'],
           ['Форматы данных', 'data_format'], ['Механизмы выявления', 'detection'], ['Правовые требования', 'legal'],
         ].map(([label, tab], i) => ({ label, accelerator: i === 1 ? 'Shift+F1' : undefined, click: (m, w) => (w || BrowserWindow.getAllWindows()[0])?.webContents.send('help', tab) })),
         { type: 'separator' },

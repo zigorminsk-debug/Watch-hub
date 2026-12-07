@@ -81,7 +81,7 @@ test('markdown: экранирование, ссылки, таблицы, спи
 test('справочные документы: входят в установщик, без «сырого» Markdown, все внутренние ссылки ведут на существующие разделы', () => {
   const pkg = JSON.parse(read('package.json'));
   const bundled = pkg.build.extraResources.find((x) => x.from === 'docs').filter;
-  for (const f of ['GUIDE.md', 'FAQ.md', 'DATA_FORMAT.md', 'LEGAL.md', 'DETECTION_MECHANISMS.md']) {
+  for (const f of ['DEPLOYMENT.md', 'GUIDE.md', 'FAQ.md', 'DATA_FORMAT.md', 'LEGAL.md', 'DETECTION_MECHANISMS.md']) {
     assert.ok(bundled.includes(f), f + ' в extraResources');
     const html = Markdown.render(read('docs/' + f))
       .html.replace(/<pre>[\s\S]*?<\/pre>/g, '')
@@ -110,6 +110,44 @@ test('справочные документы: входят в установщ�
     assert.ok(views.has(m[1]), 'экран ' + m[1]);
     assert.ok(sections.has(m[2]), `справка экрана ${m[1]} → раздел ${m[2]}`);
   }
+});
+
+test('markdown: блок кода внутри пункта списка выводится отдельным блоком без отступа', () => {
+  const r = Markdown.render(['1. Задание:', '   * программа `powershell.exe`, аргументы:', '   ```', '   -NoProfile -Command "& \'x\'"', '   ```', '2. Дальше'].join('\n'));
+  assert.match(r.html, /<ol><li>Задание:<ul><li>программа <code>powershell.exe<\/code>, аргументы:<\/li><\/ul><pre><code>-NoProfile -Command &quot;&amp; 'x'&quot;<\/code><\/pre><\/li><li>Дальше<\/li><\/ol>/);
+});
+
+test('инструкция по внедрению: 27 шагов по порядку, у каждого кто/время/результат, связь с автоматическими отметками', async (t) => {
+  const md = read('docs/DEPLOYMENT.md');
+  const r = Markdown.render(md);
+  const steps = r.toc.filter((x) => x.level === 3 && /^Шаг \d+\./.test(x.text)).map((x) => Number(/\d+/.exec(x.text)[0]));
+  assert.deepStrictEqual(steps, Array.from({ length: 27 }, (_, k) => k + 1), 'шаги идут подряд с 1');
+  const parts = md.split(/^### Шаг \d+\./m).slice(1);
+  parts.forEach((p, k) => {
+    const body = p.split(/^#{2,3} /m)[0];
+    assert.match(body, /\*\*Кто:\*\*/, `шаг ${k + 1}: кто`);
+    if (k + 1 !== 26 && k + 1 !== 27) assert.match(body, /\*\*Результат:\*\*/, `шаг ${k + 1}: результат`);
+  });
+  // все ссылки «шаг N» в тексте указывают на существующие шаги
+  for (const m of md.matchAll(/шаг(?:и|е|а)? (\d+)/gi)) assert.ok(Number(m[1]) >= 1 && Number(m[1]) <= 27, 'ссылка на шаг ' + m[1]);
+  // соответствие шагов и автоматических проверок (app.js) — все проверки чек-листа привязаны к шагам
+  const app = read('src/renderer/app.js');
+  const map = Object.fromEntries([.../const DEPLOY_CHECKS = \{([^}]+)\}/.exec(app)[1].matchAll(/(\d+): '(\w+)'/g)].map((m) => [m[2], Number(m[1])]));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-deploy-'));
+  const api = mk(dir);
+  t.after(() => api.close());
+  const c = api.getSetupChecklist();
+  assert.deepStrictEqual(Object.keys(map).sort(), c.steps.map((s) => s.id).sort(), 'каждая проверка привязана к шагу');
+  const titles = Object.fromEntries(r.toc.filter((x) => x.level === 3).map((x) => [Number((/^Шаг (\d+)\./.exec(x.text) || [])[1]), x.text]));
+  const KEY = { org: /ответственн/i, legal: /правов/i, admins: /администратор/i, encryption: /шифрован/i, orgPolicy: /организац/i, competitors: /конкурент/i,
+    protected: /документ/i, employees: /сотрудник/i, mail: /почт/i, winlogs: /журналы Windows/i, proxy: /прокси/i, onec: /1С/, realData: /анализ/i,
+    verdicts: /инцидент/i, backup: /резерв/i, updates: /обновлен/i };
+  for (const [id, n] of Object.entries(map)) assert.match(titles[n], KEY[id], `шаг ${n} «${titles[n]}» ↔ проверка ${id}`);
+  // в инструкции упомянуты реальные кнопки и блоки интерфейса
+  for (const label of ['Сохранить пользователя', 'Зашифровать хранилище', 'Сохранить политики', 'Проверить подключение', 'Синхронизировать сейчас', 'Загрузить демо-данные', 'Очистить данные', 'Выгрузить', 'Шаблоны CSV']) {
+    assert.ok(md.includes(label) && app.includes(label), 'кнопка «' + label + '»');
+  }
+  assert.strictEqual((await api.dispatch('getDoc', { name: 'DEPLOYMENT' }, null)).text, md);
 });
 
 test('чек-лист внедрения: автоматические отметки, ручные шаги, демо, права, getDoc без входа', async (t) => {

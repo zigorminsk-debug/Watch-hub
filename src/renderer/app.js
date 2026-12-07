@@ -15,7 +15,7 @@
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
-  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', timeline: 'Хронология событий', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Справка: внедрение, вопросы и ответы, руководство' };
+  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', timeline: 'Хронология событий', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Справка: вопросы и ответы, руководство, справочники', deploy: 'Инструкция по внедрению' };
   // Право, нужное для пункта меню (остальные — «view»); сервер проверяет права сам, интерфейс лишь прячет недоступное
   const VIEW_PERMS = { data: 'data', connectors: 'connectors', audit: 'audit', admin: 'admin' };
   let me = null; // { login, name, role, roleLabel, perms, via } — текущий пользователь
@@ -71,7 +71,7 @@
   }
 
   // Справка по текущему разделу: кнопка вверху и F1
-  const helpHere = () => (current === 'help' ? openHelp('faq') : HELP_SECTIONS[current] ? openHelp('guide', HELP_SECTIONS[current]) : openHelp('setup'));
+  const helpHere = () => (current === 'help' || current === 'deploy' ? openHelp('faq') : HELP_SECTIONS[current] ? openHelp('guide', HELP_SECTIONS[current]) : openDeploy());
   $('#btnHelp').addEventListener('click', () => helpHere());
   document.addEventListener('keydown', (e) => { if (e.key === 'F1' && $('#loginScreen').classList.contains('hidden')) { e.preventDefault(); helpHere(); } });
 
@@ -85,8 +85,8 @@
     view.innerHTML = `<div class="empty"><h2>Данных пока нет</h2>
       <p>Импортируйте события (почта, веб, USB, печать, файлы), справочник сотрудников и контрагентов —<br>или загрузите демонстрационный набор с готовыми сценариями угроз.</p>
       <p><button class="btn primary" id="eDemo">Загрузить демо-данные</button> <button class="btn" id="eImp">Импорт данных</button></p>
-      <p><button class="btn" id="eSetup">Как внедрить: пошаговый план</button> <button class="btn" id="eFaq">Вопросы и ответы</button></p></div>`;
-    $('#eSetup').onclick = () => openHelp('setup');
+      <p><button class="btn" id="eSetup">Инструкция по внедрению</button> <button class="btn" id="eFaq">Вопросы и ответы</button></p></div>`;
+    $('#eSetup').onclick = () => openDeploy();
     $('#eFaq').onclick = () => openHelp('faq');
     if (!may('admin')) { $('#eDemo').remove(); $('#eImp').classList.toggle('hidden', !may('data')); }
     if ($('#eDemo')) $('#eDemo').onclick = async () => { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); };
@@ -104,7 +104,7 @@
     const next = setup && setup.steps.find((x) => !x.done && !x.optional);
     const setupBanner = setup && next ? `<div class="card setup-mini"><div class="row" style="gap:12px;flex-wrap:wrap"><b>Внедрение: ${setup.done} из ${setup.total} шагов</b>
       <div class="bar" style="flex:1;max-width:260px"><i style="width:${Math.round((100 * setup.done) / setup.total)}%;background:var(--accent)"></i></div>
-      <span class="small muted">Следующий шаг: ${esc(next.title)}</span><span class="spacer"></span><button class="btn sm primary" id="dSetup">Продолжить внедрение</button></div></div>` : '';
+      <span class="small muted">Следующий шаг: ${esc(next.title)}</span><span class="spacer"></span><button class="btn sm primary" id="dSetup">Открыть инструкцию по внедрению</button></div></div>` : '';
     const crit = (s.bySeverity.critical || 0), high = (s.bySeverity.high || 0);
     view.innerHTML = `${setupBanner}
       <div class="grid g5">
@@ -131,7 +131,7 @@
       </div>
       <div class="card" style="margin-top:16px"><h3>Паттерны сговора, аффилированности и закупок <a data-go="findings" class="small">подробнее →</a></h3>
         <table>${d.findings.map((f) => `<tr><td style="width:110px">${sev(f.severity)}</td><td><b>${esc(f.title)}</b><div class="small muted">${esc(f.details)}</div></td><td style="width:200px">${f.users.map((u) => `<a data-emp="${esc(u)}">${esc(u)}</a>`).join(', ')}</td></tr>`).join('') || '<tr><td class="muted">Не выявлено</td></tr>'}</table></div>`;
-    if ($('#dSetup')) $('#dSetup').onclick = () => openHelp('setup');
+    if ($('#dSetup')) $('#dSetup').onclick = () => openDeploy();
     bindCommon();
   };
 
@@ -1034,14 +1034,14 @@
   // =====================================================================
   // Справка (v0.7.2): пошаговое внедрение с автоматическими отметками, вопросы и ответы, руководство и справочники —
   // тексты docs/*.md из папки установки (resources\docs), отображаются через markdown.js
-  const HELP_TABS = [['setup', 'Внедрение по шагам'], ['faq', 'Вопросы и ответы'], ['guide', 'Руководство'],
+  const HELP_TABS = [['faq', 'Вопросы и ответы'], ['guide', 'Руководство'],
     ['data_format', 'Форматы данных'], ['detection', 'Механизмы обнаружения'], ['legal', 'Правовые требования']];
-  const DOC_OF_TAB = { faq: 'FAQ', guide: 'GUIDE', data_format: 'DATA_FORMAT', detection: 'DETECTION_MECHANISMS', legal: 'LEGAL' };
+  const DOC_OF_TAB = { deploy: 'DEPLOYMENT', faq: 'FAQ', guide: 'GUIDE', data_format: 'DATA_FORMAT', detection: 'DETECTION_MECHANISMS', legal: 'LEGAL' };
   const TAB_OF_DOC = Object.fromEntries(Object.entries(DOC_OF_TAB).map(([k, v]) => [v, k]));
   // Раздел руководства для кнопки «Справка» в каждом экране
   const HELP_SECTIONS = { dashboard: '10.1', incidents: '10.2', risks: '10.3', timeline: '10.11', graph: '10.4', findings: '10.5', behavior: '10.6',
     traps: '10.7', policies: '8', data: '10.8', connectors: '9', audit: '10.10', admin: '7' };
-  const helpState = { tab: 'setup', target: null, q: '' };
+  const helpState = { tab: 'faq', target: null, q: '' };
   const docCache = {};
   const navLabel = (v) => { const a = $(`#nav a[data-view="${v}"]`); return a ? a.lastChild.textContent.trim() : v; };
   const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
@@ -1051,7 +1051,8 @@
     return docCache[name];
   }
   function openHelp(tab, target) {
-    helpState.tab = tab || 'setup';
+    if (tab === 'setup' || tab === 'deploy') { openDeploy(); return; } // пошаговое внедрение — отдельный экран
+    helpState.tab = tab || 'faq';
     helpState.target = target || null;
     if (tab !== helpState.lastTab) helpState.q = '';
     helpState.lastTab = tab;
@@ -1065,12 +1066,13 @@
   };
 
   views.help = async () => {
-    const tab = HELP_TABS.some(([k]) => k === helpState.tab) ? helpState.tab : 'setup';
-    view.innerHTML = `<div class="help-tabs">${HELP_TABS.map(([k, l]) => `<button class="htab ${k === tab ? 'active' : ''}" data-htab="${k}">${l}</button>`).join('')}</div><div id="helpBody"></div>`;
+    const tab = HELP_TABS.some(([k]) => k === helpState.tab) ? helpState.tab : 'faq';
+    view.innerHTML = `<div class="banner small" style="margin:0 0 12px">Нужен порядок внедрения по шагам? Откройте <a data-go="deploy"><b>«Инструкция по внедрению»</b></a> — там всё по порядку: кто, что нажать, как проверить.</div>
+      <div class="help-tabs">${HELP_TABS.map(([k, l]) => `<button class="htab ${k === tab ? 'active' : ''}" data-htab="${k}">${l}</button>`).join('')}</div><div id="helpBody"></div>`;
     $$('[data-htab]').forEach((b) => { b.onclick = () => openHelp(b.dataset.htab); });
     $('#helpBody').addEventListener('click', onHelpClick);
-    if (tab === 'setup') await renderSetup();
-    else await renderDoc(DOC_OF_TAB[tab]);
+    bindCommon(view);
+    await renderDoc(DOC_OF_TAB[tab]);
   };
 
   function onHelpClick(e) {
@@ -1105,47 +1107,6 @@
     if (el.scrollIntoView) el.scrollIntoView({ block: 'start' });
     el.classList.add('flash');
     setTimeout(() => el.classList.remove('flash'), 1600);
-  }
-
-  async function renderSetup() {
-    const c = await call('getSetupChecklist');
-    const pct = Math.round((100 * c.done) / (c.total || 1));
-    const firstOpen = (c.steps.find((s) => !s.done && !s.optional) || {}).id;
-    const groups = [...new Set(c.steps.map((s) => s.group))];
-    let num = 0;
-    const card = (s) => {
-      num++;
-      const canGo = s.go && !(VIEW_PERMS[s.go] && !may(VIEW_PERMS[s.go]));
-      return `<div class="card step ${s.done ? 'done' : ''}" id="step-${s.id}">
-        <div class="step-head"><span class="step-mark">${s.done ? '✔' : num}</span>
-          <div style="flex:1;min-width:220px"><b>${esc(s.title)}</b>${s.optional ? ' <span class="chip">по возможности</span>' : ''}${s.manual ? ' <span class="chip">отметка вручную</span>' : ''}
-            <div class="small ${s.done ? 'ok-text' : 'muted'}">${esc(s.state)}</div>${s.warn ? `<div class="small warn-text">⚠ ${esc(s.warn)}</div>` : ''}</div>
-          <div class="step-actions">${canGo ? `<button class="btn sm" data-go="${s.go}">Открыть «${esc(navLabel(s.go))}»</button>` : ''}
-            <button class="btn sm" data-guide="${esc(s.guide)}">Руководство, ${esc(s.guide)}</button>
-            ${s.manual && may('admin') ? `<button class="btn sm ${s.done ? '' : 'primary'}" data-mark="${s.id}" data-done="${s.done ? 0 : 1}">${s.done ? 'Снять отметку' : 'Отметить выполненным'}</button>` : ''}</div></div>
-        <details ${s.id === firstOpen ? 'open' : ''}><summary class="small">Что сделать</summary><ol class="small">${s.how.map((h) => `<li>${esc(h)}</li>`).join('')}</ol></details>
-      </div>`;
-    };
-    $('#helpBody').innerHTML = `
-      <div class="card setup-head">
-        <div class="row" style="justify-content:space-between;gap:16px;flex-wrap:wrap">
-          <div><h3 style="margin:0">Внедрение Watch-Hub: выполнено ${c.done} из ${c.total} обязательных шагов</h3>
-            <div class="small muted">Дополнительные источники данных: ${c.optionalDone} из ${c.optionalTotal}. Отметки ставятся автоматически по состоянию программы;
-              правовую подготовку и регламент отмечает администратор. У каждого шага — что сделать, кнопка перехода в нужный раздел и ссылка на подробную инструкцию.</div></div>
-          <button class="btn sm" id="setupRefresh">Обновить</button></div>
-        <div class="bar setup-bar"><i style="width:${pct}%;background:${pct === 100 ? 'var(--ok)' : 'var(--accent)'}"></i></div>
-        ${c.isDemo ? '<div class="banner small" style="margin:12px 0 0">Сейчас загружены <b>демо-данные</b>: шаги с данными засчитываются только на реальных данных. Когда закончите знакомство — «Данные» → «Очистить данные», затем «Политики» → «Организация».</div>' : ''}
-        ${c.done === c.total ? '<div class="banner ok small" style="margin:12px 0 0">Все обязательные шаги выполнены. Дальше — <a data-guide="10.13">рекомендуемый ритм работы</a>.</div>' : ''}
-      </div>
-      ${groups.map((g) => `<h3 class="setup-group">${esc(g)}</h3>${c.steps.filter((s) => s.group === g).map(card).join('')}`).join('')}
-      <div class="card small muted" style="margin-top:12px">План внедрения по неделям — <a data-guide="15.4">руководство, 15.4</a>; ритм работы после внедрения —
-        <a data-guide="10.13">руководство, 10.13</a>; частые вопросы — вкладка «Вопросы и ответы».</div>`;
-    bindCommon($('#helpBody'));
-    $('#setupRefresh').onclick = () => renderSetup();
-    $$('[data-mark]').forEach((b) => b.addEventListener('click', async () => {
-      await call('setSetupStep', { id: b.dataset.mark, done: b.dataset.done === '1' });
-      renderSetup();
-    }));
   }
 
   async function renderDoc(name) {
@@ -1208,6 +1169,90 @@
     $$('hr', doc).forEach((x) => x.remove());
   }
 
+
+  // =====================================================================
+  // Инструкция по внедрению (v0.7.3): docs/DEPLOYMENT.md — линейный порядок шагов «кто — что нажать — результат»;
+  // у шагов, которые программа может проверить сама, — отметка выполнения из getSetupChecklist
+  const DEPLOY_CHECKS = { 1: 'org', 2: 'legal', 7: 'admins', 9: 'encryption', 11: 'orgPolicy', 12: 'competitors', 13: 'protected', 15: 'employees',
+    17: 'mail', 18: 'winlogs', 19: 'proxy', 20: 'onec', 21: 'realData', 22: 'verdicts', 24: 'backup', 25: 'updates' };
+  const stepNo = (text) => { const m = /^Шаг (\d+)\./.exec(text || ''); return m ? Number(m[1]) : null; };
+  let deployTarget = null;
+  function openDeploy(step) { deployTarget = step || null; closeDrawer(); go('deploy'); }
+
+  views.deploy = async () => {
+    const [md, c] = await Promise.all([loadDoc('DEPLOYMENT'), call('getSetupChecklist').catch(() => null)]);
+    const r = Markdown.render(md, { idPrefix: 'h-', resolveLink });
+    const byId = c ? Object.fromEntries(c.steps.map((s) => [s.id, s])) : {};
+    const stateOf = (n) => byId[DEPLOY_CHECKS[n]] || null;
+    const steps = r.toc.filter((t) => t.level === 3 && stepNo(t.text));
+    const next = c && steps.find((t) => { const s = stateOf(stepNo(t.text)); return s && !s.done && !s.optional; });
+    const pct = c ? Math.round((100 * c.done) / (c.total || 1)) : 0;
+    const mark = (t) => { const s = stateOf(stepNo(t.text)); return s ? (s.done ? '<b class="ok-text">✔</b> ' : s.optional ? '<span class="muted">○</span> ' : '<span class="warn-text">●</span> ') : '<span class="muted">·</span> '; };
+    view.innerHTML = `<div id="deployRoot">
+      <div class="card deploy-head">
+        <div class="row" style="gap:16px;flex-wrap:wrap;align-items:center">
+          <div style="flex:1;min-width:260px"><h3 style="margin:0">${c ? `Выполнено ${c.done} из ${c.total} проверяемых шагов` : 'Инструкция по внедрению'}</h3>
+            <div class="small muted">Выполняйте шаги по порядку. Отметки <b class="ok-text">✔</b> программа ставит сама по своему состоянию; шаги 1 и 2 отмечает администратор.
+              <span class="warn-text">●</span> — ещё не выполнено, <span class="muted">○</span> — по возможности.</div></div>
+          ${next ? `<button class="btn primary" data-step="${stepNo(next.text)}">Следующий шаг: ${esc(next.text.replace(/^Шаг \d+\.\s*/, ''))}</button>` : ''}
+          <button class="btn" id="dpPrint" title="Печать или сохранение в PDF через «Microsoft Print to PDF»">Печать</button>
+          <button class="btn" id="dpSave" title="Отдельный HTML-файл — можно отправить исполнителям или открыть в браузере">Сохранить файлом</button>
+        </div>
+        ${c ? `<div class="bar setup-bar"><i style="width:${pct}%;background:${pct === 100 ? 'var(--ok)' : 'var(--accent)'}"></i></div>` : ''}
+        ${c && c.isDemo ? '<div class="banner small" style="margin:12px 0 0">Сейчас загружены <b>демо-данные</b> — шаги с данными засчитываются только на реальных данных. Закончив знакомство: «Данные» → «Очистить данные» (шаг 6).</div>' : ''}
+        ${c && c.done === c.total ? '<div class="banner ok small" style="margin:12px 0 0">Все проверяемые шаги выполнены. Осталось утвердить регламент (шаг 26) и принять внедрение (шаг 27).</div>' : ''}
+      </div>
+      <div class="help-layout deploy">
+        <aside class="help-toc"><nav>${r.toc.filter((t) => t.level === 2 || (t.level === 3 && stepNo(t.text))).map((t) => t.level === 2
+          ? `<a data-anchor="${esc(t.id)}" class="lvl2"><b>${esc(t.text)}</b></a>`
+          : `<a data-step="${stepNo(t.text)}" class="lvl3">${mark(t)}${esc(t.text)}</a>`).join('')}</nav></aside>
+        <article class="help md" id="helpDoc">${r.html}</article>
+      </div></div>`;
+    const root = $('#deployRoot');
+    const doc = $('#helpDoc');
+    // Под заголовком шага — отметка выполнения, текущее состояние и кнопки
+    $$('h3', doc).forEach((h) => {
+      const n = stepNo(h.textContent);
+      if (!n) return;
+      h.dataset.step = n;
+      const s = stateOf(n);
+      if (!s) return;
+      h.classList.add(s.done ? 'step-done' : 'step-todo');
+      h.insertAdjacentHTML('afterbegin', s.done ? '<span class="step-badge ok">✔</span>' : '');
+      const canGo = s.go && !(VIEW_PERMS[s.go] && !may(VIEW_PERMS[s.go]));
+      h.insertAdjacentHTML('afterend', `<div class="dstep ${s.done ? 'done' : ''}" data-check="${s.id}">
+        <div><b>${s.done ? 'Выполнено' : s.optional ? 'По возможности' : 'Не выполнено'}.</b> <span>${esc(s.state)}</span>${s.warn ? `<div class="warn-text">⚠ ${esc(s.warn)}</div>` : ''}</div>
+        <div class="step-actions">${canGo ? `<button class="btn sm" data-go="${s.go}">Открыть «${esc(navLabel(s.go))}»</button>` : ''}
+          ${s.manual && may('admin') ? `<button class="btn sm ${s.done ? '' : 'primary'}" data-mark="${s.id}" data-done="${s.done ? 0 : 1}">${s.done ? 'Снять отметку' : 'Отметить выполненным'}</button>` : ''}
+          ${s.manual && !may('admin') && !s.done ? '<span class="small muted">Отмечает администратор</span>' : ''}</div></div>`);
+    });
+    bindCommon(root);
+    root.addEventListener('click', (e) => {
+      const st = e.target.closest('[data-step]');
+      if (st && !st.matches('h3')) { e.preventDefault(); const h = $(`h3[data-step="${st.dataset.step}"]`, doc); if (h) scrollToTarget(h.id); return; }
+      onHelpClick(e);
+    });
+    $$('[data-mark]', root).forEach((b) => b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await call('setSetupStep', { id: b.dataset.mark, done: b.dataset.done === '1' });
+      toast(b.dataset.done === '1' ? 'Шаг отмечен выполненным' : 'Отметка снята');
+      openDeploy($(`[data-check="${b.dataset.mark}"]`).previousElementSibling.dataset.step);
+    }));
+    $('#dpPrint').onclick = () => window.print();
+    $('#dpSave').onclick = () => {
+      const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Инструкция по внедрению Watch-Hub</title><style>
+        body{font:15px/1.55 "Segoe UI",Arial,sans-serif;max-width:900px;margin:30px auto;padding:0 20px;color:#111}
+        h1{font-size:26px}h2{font-size:20px;margin-top:34px;border-top:2px solid #333;padding-top:10px}h3{font-size:16px;margin-top:24px}
+        table{border-collapse:collapse;margin:10px 0}th,td{border:1px solid #999;padding:5px 9px;vertical-align:top;text-align:left}th{background:#eee}
+        code{background:#f3f3f3;padding:0 3px;font-family:Consolas,monospace}pre{background:#f3f3f3;padding:10px;overflow:auto;white-space:pre-wrap}
+        blockquote{border-left:3px solid #999;margin:10px 0;padding:4px 12px;color:#333}a{color:#111;text-decoration:none}
+        @media print{h2,h3{page-break-after:avoid}table,pre{page-break-inside:avoid}}</style></head><body>${Markdown.render(md).html}</body></html>`;
+      API.save('Watch-Hub - Инструкция по внедрению.html', html, 'text/html;charset=utf-8');
+    };
+    const target = deployTarget;
+    deployTarget = null;
+    if (target) setTimeout(() => { const h = $(`h3[data-step="${target}"]`, doc); if (h) scrollToTarget(h.id); }, 0);
+  };
 
   // =====================================================================
   // Вход и роли (v0.6.0)

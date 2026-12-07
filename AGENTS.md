@@ -62,8 +62,10 @@ gh run list --limit 5                   # состояние CI
 * Тест, поднимающий сервер (IMAP/LDAP), должен закрывать его в `t.after(...)`, иначе при падении `npm test` зависает. То же для `OcrService` (воркер) — `t.after(() => svc.close())`.
 * **OCR в упакованном приложении**: worker_threads не умеет читать из `app.asar`, поэтому `tesseract.js`, `tesseract.js-core`, модели и
   зависимости воркера (`regenerator-runtime`, `is-url`, `wasm-feature-detect`, `bmp-js`) перечислены в `build.asarUnpack`, а `ocr.js`
-  подменяет путь воркера на `app.asar.unpacked`. Добавляете зависимость воркеру — добавьте её в `asarUnpack`. Лишние варианты wasm
-  (не-LSTM, `*.wasm.js`) и модели `4.0.0` исключены в `build.files` (−45 МБ). Модели при первом запуске копируются в `<данные>\tessdata`.
+  подменяет путь воркера на `app.asar.unpacked`. Добавляете зависимость воркеру — добавьте её в `asarUnpack`. Исключены только
+  `*.wasm.js` (браузерные сборки) и модели `4.0.0` (−45 МБ). **Не исключайте не-LSTM ядра** (`tesseract-core{,-simd,-relaxedsimd}.{js,wasm}`):
+  из-за ошибки в tesseract.js 7 (`getCore` получает булево `lstmOnly` вместо OEM) в Node всегда грузится именно не-LSTM ядро
+  (CI #14 упал на этом). Модели при первом запуске копируются в `<данные>\tessdata`.
   Проверка — строка `ocr=[ok …ms conf=… eml=1/1]` в аннотации смоук-теста CI.
 * **API-методы `importFiles`, `addFingerprint`, `extractText` асинхронные** (v0.5.0, из-за OCR) — в тестах `await`.
 * **Новые демо-данные — только в конце `generateDemo()` и без ГПСЧ** (иначе сдвинутся все случайные события, см. WORKLOG v0.2.0).

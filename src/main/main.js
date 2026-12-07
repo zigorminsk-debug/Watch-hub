@@ -5,7 +5,7 @@
  */
 const { app, BrowserWindow, ipcMain, shell, Menu, dialog, safeStorage } = require('electron');
 const path = require('path');
-const { createApi } = require('../core/api');
+const { createApi, INTERNAL_METHODS } = require('../core/api');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -60,6 +60,19 @@ async function runSmokeTest() {
     const dash = api.getDashboard();
     result.stats = { events: dash.stats.events, incidents: dash.stats.incidents, findings: dash.stats.findings, highRiskUsers: dash.stats.highRiskUsers, tookMs: dash.stats.tookMs };
     result.topRisk = dash.topRisks.slice(0, 5).map((r) => `${r.user}:${r.score}`);
+    // Хранилище: какой бэкенд выбран в упакованном Electron и работает ли инкрементальный кеш
+    const st = api.getStats();
+    result.storage = { backend: st.storage.backend, firstRun: { analyzed: st.analyzed, fromCache: st.fromCache } };
+    api.setStatus({ id: api.listIncidents({ limit: 1 }).items[0].id, status: 'in_review' });
+    const st2 = api.getStats();
+    result.storage.afterStatus = { analyzed: st2.analyzed, fromCache: st2.fromCache };
+    api.close();
+    const api2 = createApi(dir);
+    const st3 = api2.getStats();
+    result.storage.afterRestart = { analyzed: st3.analyzed, fromCache: st3.fromCache, events: st3.events, cached: st3.storage.cachedAnalyses };
+    api2.close();
+    api = createApi(dir);
+    if (result.storage.backend === 'sqlite' && result.storage.afterRestart.analyzed !== 0) result.errors.push('incremental cache miss after restart');
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     w.webContents.on('console-message', (...args) => {
       const e = args[0] && typeof args[0] === 'object' && 'level' in args[0] ? args[0] : { level: args[1], message: args[2] };
@@ -101,7 +114,7 @@ app.whenReady().then(() => {
   setInterval(() => { api.imapAutoTick().catch(() => {}); }, 60e3);
 
   ipcMain.handle('api', async (_e, method, arg) => {
-    if (!Object.prototype.hasOwnProperty.call(api, method)) throw new Error('Неизвестный метод: ' + method);
+    if (!Object.prototype.hasOwnProperty.call(api, method) || INTERNAL_METHODS.includes(method)) throw new Error('Неизвестный метод: ' + method);
     return api[method](arg || {});
   });
 

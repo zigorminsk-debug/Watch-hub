@@ -8,7 +8,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { createApi } = require('../src/core/api');
+const { createApi, INTERNAL_METHODS } = require('../src/core/api');
 
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -25,7 +25,7 @@ http.createServer((req, res) => {
     req.on('data', (c) => chunks.push(c));
     req.on('end', async () => {
       try {
-        if (!Object.prototype.hasOwnProperty.call(api, method)) throw new Error('Неизвестный метод: ' + method);
+        if (!Object.prototype.hasOwnProperty.call(api, method) || INTERNAL_METHODS.includes(method)) throw new Error('Неизвестный метод: ' + method);
         const arg = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
         const out = await api[method](arg || {});
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

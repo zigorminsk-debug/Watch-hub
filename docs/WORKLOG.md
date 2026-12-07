@@ -101,10 +101,41 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 |---|---|---|
 | [#5 47727461595](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47727461595) | 0315a56 — v0.2.0 | ✅ test, ✅ build-windows; smoke `ok=True v=0.2.0 events=5857 incidents=61 findings=6` (пропал OVERPRICE — см. урок выше), 12 экранов без ошибок, 116 МБ |
 | [#6 47727849506](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47727849506) | a57a8c8 — исправление ГПСЧ демо + тест 7 находок | ✅ test, ✅ build-windows; smoke `ok=True v=0.2.0 events=5857 incidents=61 findings=7 highRisk=6`, 12 экранов, 116 МБ |
-| #7 | запись #6 в WORKLOG (только документация) | ожидается ✅ |
+| [#7 47728117841](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47728117841) | запись #6 в WORKLOG (только документация) | ✅ |
 
 ### Что дальше (рекомендуемый порядок)
 1. SQLite (`node:sqlite`/sql.js) + инкрементальный анализ (P1).
 2. Подпись установщика (`CSC_LINK`, `CSC_KEY_PASSWORD`) — нужен сертификат заказчика.
 3. Синхронизация из AD/LDAP, импорт 1С (P2).
 4. OCR (tesseract.js), роли и вход, шифрование всего хранилища.
+
+---
+
+## Сессия 3 — v0.3.0 (2026-12-07): SQLite и инкрементальный анализ
+
+### Проблема
+Профилирование (демо ×10 = 58 570 событий): `analyzeEvent` — 3,36 с из 3,38 с полного прогона; поведение и граф — по ~0,1 с.
+Любое действие (вердикт, импорт) сбрасывало кеш и запускало полный анализ: при 200 тыс. событий — ≈ 12 с; JSON-файл переписывался целиком.
+
+### Сделано
+| Что | Где | Проверено |
+|---|---|---|
+| `openStore()`: SQLite (`node:sqlite`, WAL) с таблицами `kv` / `events` / `analysis`; дозапись только новых событий и изменившихся ключей | `src/core/store.js` | `test/storage.test.js` |
+| Автоматическая миграция `watchhub-data.json` → `watchhub.db` (старый файл → `.migrated`) | `store.js` | тест + dev-сервер (`.devdata` перенесён) |
+| Запасной JSON-бэкенд, если `node:sqlite` нет; `WATCHHUB_STORAGE=json/sqlite` | `store.js` | тест |
+| Инкрементальный анализ: кеш по `event.id` + подпись `analysisSignature` (политика, справочники, эталоны, базы, `ANALYZER_VERSION`) | `engine.js`, `api.js` | тест: результат идентичен полному; вердикт → 0 переанализов; перезапуск → 0; политика → все |
+| `getState().storage`, `api.getStats()` (analyzed/fromCache); экран «Данные» показывает бэкенд, размер, кеш | `api.js`, `app.js` | jsdom-смоук 12/12 |
+| E2E-смоук в CI проверяет бэкенд в упакованном Electron и кеш после перезапуска (`storage=… restart=analyzed/fromCache`) | `main.js`, `build.yml` | CI #8 |
+| Служебные методы `close`, `imapAutoTick` недоступны из интерфейса (`INTERNAL_METHODS`) | `api.js`, `main.js`, `dev/server.js` | — |
+| Исправлено зависание `npm test`: фейковый IMAP-сервер закрывается в `t.after` даже при падении теста | `test/connectors.test.js` | 25/25 ✅ |
+
+Замеры — в `docs/ARCHITECTURE.md` → «Хранилище (v0.3.0)».
+
+### Открытый вопрос
+Есть ли `node:sqlite` в Electron 45 (скачать Electron в песочнице нельзя — сеть закрыта). Ответ даёт аннотация E2E-смоука
+`storage=sqlite|json`. Если `json` — приложение работает по-прежнему (без постоянного кеша); тогда вариант — `sql.js` (wasm).
+
+### CI
+| Запуск | Коммит | Результат |
+|---|---|---|
+| #8 | v0.3.0 — SQLite + инкрементальный анализ | ожидается |

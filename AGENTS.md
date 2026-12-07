@@ -69,7 +69,9 @@ gh run list --limit 5                   # состояние CI
 | Отпечатки выгрузок БД (DB_LEAK) | `src/core/dbprint.js` |
 | IMAP-коннектор | `src/core/imap.js` (протокол), `src/core/api.js` → `imapSync` (логика), `src/main/main.js` (DPAPI, таймер) |
 | Журнал действий аналитика | `src/core/api.js` → `AUDITED` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/helpers/make-pdf.js` |
+| Хранилище (SQLite/JSON, миграция) | `src/core/store.js` |
+| Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/helpers/make-pdf.js` |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |

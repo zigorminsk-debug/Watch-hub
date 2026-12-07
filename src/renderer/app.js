@@ -498,7 +498,11 @@
           <div class="small muted">В комплекте — PowerShell-скрипт <code>collector\\Collect-WatchHubEvents.ps1</code> (в папке установки). Он выгружает из журналов Windows подключения USB-накопителей, печать, входы в систему и аудит доступа к файлам в формат Watch-Hub (.ndjson). Запускается администратором открыто, по утверждённому регламенту.</div>
         </div>
         <div class="card"><h3>Хранилище</h3>
-          <div class="kv"><div>Событий</div><div>${st.counts.events}</div><div>Сотрудников</div><div>${st.counts.employees}</div><div>Контрагентов</div><div>${st.counts.counterparties}</div><div>Сделок</div><div>${st.counts.deals}</div><div>Эталонов</div><div>${st.counts.fingerprints}</div><div>Файл данных</div><div class="small" style="word-break:break-all">${esc(st.dataFile)}</div></div>
+          <div class="kv"><div>Событий</div><div>${st.counts.events}</div><div>Сотрудников</div><div>${st.counts.employees}</div><div>Контрагентов</div><div>${st.counts.counterparties}</div><div>Сделок</div><div>${st.counts.deals}</div><div>Эталонов</div><div>${st.counts.fingerprints}</div>
+            <div>Хранилище</div><div>${st.storage && st.storage.backend === 'sqlite' ? 'SQLite (WAL), инкрементальный анализ' : 'JSON-файл <span class="chip warn">SQLite недоступен</span>'}</div>
+            <div>Размер</div><div>${st.storage ? (st.storage.sizeBytes / 1048576).toFixed(1) + ' МБ' : '—'}${st.storage && st.storage.cachedAnalyses != null ? ` <span class="muted small">• в кеше анализа ${st.storage.cachedAnalyses} событий</span>` : ''}</div>
+            <div>Файл данных</div><div class="small" style="word-break:break-all">${esc(st.dataFile)}</div></div>
+          ${st.storage && st.storage.migratedFrom ? `<div class="small muted">Данные перенесены из JSON-хранилища предыдущей версии; исходный файл сохранён: ${esc(st.storage.migratedFrom)}</div>` : ''}
           <p><button class="btn primary" id="dDemo">Загрузить демо-данные</button> <button class="btn" id="dExport">Резервная копия (JSON)</button> <button class="btn danger" id="dClear">Очистить данные</button></p>
           <div class="small muted">Демо-набор заменяет текущие данные: 24 сотрудника, 30 дней трафика, 6 встроенных сценариев (уход с базой, сговор-ретрансляция, синхронный USB, откаты и аффилированность, утечка в облако, нелояльность).</div>
         </div>

@@ -139,9 +139,10 @@ function fakeImap(messages, { user = 'journal', pass = 'p@ss"w' } = {}) {
 
 const mail = (n, from, to, subject, body) => `Message-ID: <msg${n}@test>\r\nFrom: ${from}\r\nTo: ${to}\r\nSubject: ${subject}\r\nDate: Fri, 20 Nov 2026 1${n}:00:00 +0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n`;
 
-test('IMAP-клиент: вход, EXAMINE, поиск, FETCH литералов', async () => {
+test('IMAP-клиент: вход, EXAMINE, поиск, FETCH литералов', async (t) => {
   const msgs = [mail(1, 'a@x.by', 'b@y.by', 'Тест', 'Привет, мир')];
   const srv = await fakeImap(msgs);
+  t.after(() => srv.close());
   const cli = new ImapClient({ host: '127.0.0.1', port: srv.address().port, security: 'none', user: 'journal', password: 'p@ss"w' });
   await cli.connect();
   await cli.login();
@@ -157,10 +158,9 @@ test('IMAP-клиент: вход, EXAMINE, поиск, FETCH литералов
   await bad.connect();
   await assert.rejects(bad.login(), /bad credentials/);
   await bad.logout();
-  srv.close();
 });
 
-test('API: IMAP-синхронизация инкрементальная, входящие письма, пароль не хранится открыто, журнал аналитика', async () => {
+test('API: IMAP-синхронизация инкрементальная, входящие письма, пароль не хранится открыто, журнал аналитика', async (t) => {
   const msgs = [
     mail(1, 'ivanov@watchco.by', 'ivanov.a.private@gmail.com', 'для себя', 'Клиентская база, конфиденциально, прайс'),
     mail(2, 'hr@konkurent-plus.by', 'ivanov@watchco.by', 'Вакансия', 'Приглашаем на собеседование, оффер лучше'),
@@ -168,13 +168,15 @@ test('API: IMAP-синхронизация инкрементальная, вх�
   const srv = await fakeImap(msgs);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-imap-'));
   const api = createApi(dir, { actor: 'tester' });
+  t.after(() => { srv.close(); api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;emails\nivanov;Иванов Алексей;Продажи;ivanov@watchco.by\n' }] });
   api.saveImapSettings({ settings: { host: '127.0.0.1', port: srv.address().port, security: 'none', user: 'journal', password: 'p@ss"w', mailbox: 'INBOX' } });
-  const raw = fs.readFileSync(path.join(dir, 'watchhub-data.json'), 'utf8');
-  assert.ok(!raw.includes('p@ss'), 'пароль не хранится в открытом виде');
+  const raw = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f)).toString('latin1')).join('\n');
+  assert.ok(raw.length > 0);
+  assert.ok(!raw.includes('p@ss'), 'пароль не хранится в открытом виде (ни в БД, ни в WAL)');
   assert.strictEqual(api.getConnectors().imap.hasPassword, true);
-  const t = await api.imapTest({});
-  assert.strictEqual(t.ok, true);
+  const probe = await api.imapTest({});
+  assert.strictEqual(probe.ok, true);
   const s1 = await api.imapSync({});
   assert.deepStrictEqual([s1.fetched, s1.added], [2, 2]);
   const s2 = await api.imapSync({});
@@ -190,8 +192,6 @@ test('API: IMAP-синхронизация инкрементальная, вх�
   assert.ok(audit.some((a) => a.action === 'imapSync' && a.actor === 'tester'));
   assert.ok(audit.some((a) => a.action === 'saveImapSettings'));
   assert.ok(!JSON.stringify(audit).includes('p@ss'), 'пароль не попадает в журнал');
-  srv.close();
-  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('API: защищаемая база через CSV и журнал действий по вердикту', () => {
@@ -211,5 +211,6 @@ test('API: защищаемая база через CSV и журнал дейс
   const a = api.listAudit({ limit: 5 });
   assert.strictEqual(a[0].action, 'setStatus');
   assert.strictEqual(a[0].actor, 'analyst1');
+  api.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

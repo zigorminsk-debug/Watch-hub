@@ -5,7 +5,7 @@
  *  - в браузерном режиме разработки через HTTP (dev/server.js → POST /api/<method>).
  * Все методы принимают один аргумент-объект и возвращают JSON-сериализуемый результат.
  */
-const { Store } = require('./store');
+const { openStore } = require('./store');
 const engine = require('./engine');
 const { importFiles } = require('./importers');
 const { generateDemo } = require('./demo');
@@ -53,14 +53,25 @@ const AUDITED = {
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
 
 function createApi(dataDir, options = {}) {
-  const store = new Store(dataDir);
+  const store = openStore(dataDir, { backend: options.storage });
   const secrets = options.secrets || plainSecrets;
   const actor = options.actor || (() => { try { return os.userInfo().username; } catch (_) { return 'unknown'; } })();
   let syncing = false;
   let cache = null;
+  // Кеш поканального анализа событий (инкрементальный режим): переживает invalidate(),
+  // сбрасывается движком сам при смене подписи (политика, справочники, эталоны, базы).
+  const acache = { sig: null, map: new Map(), dirty: new Map() };
   const invalidate = () => { cache = null; };
   const result = () => {
-    if (!cache) cache = engine.run(store.data);
+    if (!cache) {
+      const sig = engine.analysisSignature(store.data);
+      if (acache.sig !== sig) { acache.sig = sig; acache.map = store.loadAnalysis(sig); acache.dirty = new Map(); }
+      cache = engine.run(store.data, { cache: acache });
+      if (acache.dirty.size) {
+        try { store.saveAnalysis(acache.sig, acache.dirty); } catch (e) { console.error('Кеш анализа не сохранён:', e.message); }
+        acache.dirty = new Map();
+      }
+    }
     return cache;
   };
   const d = () => store.data;
@@ -72,6 +83,7 @@ function createApi(dataDir, options = {}) {
         companyName: x.policy.companyName,
         counts: { events: x.events.length, employees: x.employees.length, counterparties: x.counterparties.length, deals: x.deals.length, fingerprints: x.fingerprints.length, dbPrints: (x.dbPrints || []).length, watermarks: x.watermarks.length },
         dataFile: store.file,
+        storage: store.info(),
         updatedAt: (x.meta || {}).updatedAt,
       };
     },
@@ -79,12 +91,14 @@ function createApi(dataDir, options = {}) {
     loadDemo() {
       const keep = { connectors: d().connectors, audit: d().audit };
       store.replace({ ...generateDemo(), ...keep });
+      acache.sig = null; // события заменены целиком
       invalidate();
       return api.getState();
     },
 
     clearData() {
       store.clear();
+      acache.sig = null;
       invalidate();
       return api.getState();
     },
@@ -426,6 +440,10 @@ function createApi(dataDir, options = {}) {
     },
   };
 
+  // Служебные методы (не вызываются из интерфейса — см. INTERNAL_METHODS)
+  api.close = () => store.close();
+  api.getStats = () => ({ ...result().stats, storage: store.info() });
+
   // Обёртка журнала действий аналитика
   const audit = (method, arg, res) => {
     try {
@@ -448,4 +466,4 @@ function createApi(dataDir, options = {}) {
   return api;
 }
 
-module.exports = { createApi };
+module.exports = { createApi, INTERNAL_METHODS: ['close', 'imapAutoTick'] };

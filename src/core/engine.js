@@ -6,7 +6,14 @@
 const { analyzeEvent } = require('./rules');
 const { analyzeBehavior } = require('./behavior');
 const { analyzeGraph } = require('./graph');
+const crypto = require('crypto');
 const { fnv1a, cleanEmail, domainOf, SEVERITY_WEIGHT } = require('./util');
+
+/**
+ * Версия логики поканального анализа. УВЕЛИЧЬТЕ при любом изменении rules.js, content.js,
+ * fingerprint.js, dbprint.js или resolveUser — иначе сохранённый в БД кеш анализа даст старые результаты.
+ */
+const ANALYZER_VERSION = 3;
 
 const RISK_GROUPS = {
   leak:       { name: 'Потенциальный источник утечки', rules: ['HONEYTOKEN', 'FINGERPRINT', 'DB_LEAK', 'SECRET_TO_PERSONAL', 'MASS_PII', 'USB_COPY', 'CLOUD_UPLOAD', 'PRINT_SECRET', 'ENCRYPTED_ARCHIVE'] },
@@ -75,18 +82,63 @@ function resolveUser(raw, ctx) {
   return ev;
 }
 
-function run(data) {
+/**
+ * Подпись всего, от чего зависит результат analyzeEvent/resolveUser: политика, справочники,
+ * эталоны, защищаемые базы, версия анализатора. Статусы инцидентов, сделки и сами события в неё не входят.
+ */
+function analysisSignature(data) {
+  const h = crypto.createHash('sha1');
+  h.update(String(ANALYZER_VERSION));
+  h.update(JSON.stringify(data.policy || {}));
+  h.update(JSON.stringify(data.employees || []));
+  h.update(JSON.stringify(data.counterparties || []));
+  for (const f of data.fingerprints || []) h.update(`${f.id}:${(f.hashes || []).length}:${f.createdAt || ''};`);
+  for (const p of data.dbPrints || []) h.update(`${p.id}:${p.rows}:${p.createdAt || ''};`);
+  return h.digest('hex').slice(0, 20);
+}
+
+/**
+ * Полный анализ. options.cache — { sig, map: Map, dirty: Map } для инкрементального режима:
+ * если подпись совпадает, результаты по уже проанализированным событиям берутся из map,
+ * новые вычисляются и складываются в map и dirty (для сохранения в БД).
+ * Поведение, граф и скоринг всегда пересчитываются целиком (они дешёвые).
+ */
+function run(data, options = {}) {
   const t0 = Date.now();
   const policy = data.policy;
   const ctx = buildContext(data);
   const statusMap = data.incidentStatus || {};
+  let cache = options.cache || null;
+  if (cache) {
+    const sig = analysisSignature(data);
+    if (cache.sig !== sig) { cache.sig = sig; cache.map = new Map(); cache.dirty = new Map(); }
+  }
+  let analyzed = 0;
+  let fromCache = 0;
 
   const items = [];
   const incidents = [];
   let maxTs = 0;
   for (const raw of data.events || []) {
-    const ev = resolveUser(raw, ctx);
-    const res = analyzeEvent(ev, policy, ctx);
+    let ev;
+    let res;
+    const hit = cache && raw.id ? cache.map.get(raw.id) : null;
+    if (hit) {
+      ev = { ...raw, user: hit.u };
+      if (hit.a !== undefined) ev.action = hit.a;
+      res = hit.r;
+      fromCache++;
+    } else {
+      ev = resolveUser(raw, ctx);
+      res = analyzeEvent(ev, policy, ctx);
+      analyzed++;
+      if (cache && raw.id) {
+        const entry = { u: ev.user, r: res };
+        if (ev.action !== raw.action) entry.a = ev.action;
+        cache.map.set(raw.id, entry);
+        cache.dirty.set(raw.id, entry);
+      }
+    }
     items.push({ ev, res });
     const t = new Date(ev.ts).getTime();
     if (t > maxTs) maxTs = t;
@@ -187,6 +239,7 @@ function run(data) {
     anomalies: behavior.anomalies.length,
     highRiskUsers: risks.filter((r) => r.score >= 50).length,
     period: behavior.days.length ? { from: behavior.days[0], to: behavior.days[behavior.days.length - 1], days: behavior.days.length } : null,
+    analyzed, fromCache,
     tookMs: Date.now() - t0,
   };
 
@@ -212,4 +265,4 @@ function countBy(arr, key) {
   return o;
 }
 
-module.exports = { run, RISK_GROUPS, buildContext };
+module.exports = { run, RISK_GROUPS, buildContext, analysisSignature, ANALYZER_VERSION };

@@ -100,7 +100,8 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 | Запуск | Коммит | Результат |
 |---|---|---|
 | [#5 47727461595](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47727461595) | 0315a56 — v0.2.0 | ✅ test, ✅ build-windows; smoke `ok=True v=0.2.0 events=5857 incidents=61 findings=6` (пропал OVERPRICE — см. урок выше), 12 экранов без ошибок, 116 МБ |
-| #6 | исправление ГПСЧ демо + тест 7 находок | ожидается ✅ (findings=7) |
+| [#6 47727849506](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47727849506) | a57a8c8 — исправление ГПСЧ демо + тест 7 находок | ✅ test, ✅ build-windows; smoke `ok=True v=0.2.0 events=5857 incidents=61 findings=7 highRisk=6`, 12 экранов, 116 МБ |
+| #7 | запись #6 в WORKLOG (только документация) | ожидается ✅ |
 
 ### Что дальше (рекомендуемый порядок)
 1. SQLite (`node:sqlite`/sql.js) + инкрементальный анализ (P1).

@@ -53,6 +53,34 @@ jobs:
       - name: Список артефактов
         shell: bash
         run: ls -la dist
+      # E2E: тихая установка Setup.exe и самопроверка установленного приложения.
+      # Результат выводится аннотацией ::notice (читается через API, см. docs/BUILD_AND_CI.md)
+      - name: E2E smoke test (установка + запуск GUI)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $exe = Get-ChildItem dist\*.exe | Select-Object -First 1
+          $sizeMb = [math]::Round($exe.Length / 1MB, 1)
+          Write-Output "::notice title=Installer::$($exe.Name) ($sizeMb MB)"
+          $dest = Join-Path $env:RUNNER_TEMP 'WatchHubInstall'
+          $inst = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dest" -PassThru
+          if (-not $inst.WaitForExit(300000)) { $inst.Kill(); Write-Output '::error title=Smoke test::installer timeout'; exit 1 }
+          $files = @('Watch-Hub.exe', 'resources\app.asar', 'resources\collector\Collect-WatchHubEvents.ps1', 'resources\samples\sample-mail.eml')
+          foreach ($f in $files) {
+            if (-not (Test-Path (Join-Path $dest $f))) { Write-Output "::error title=Smoke test::missing $f"; exit 1 }
+          }
+          $out = Join-Path $env:RUNNER_TEMP 'smoke.json'
+          $p = Start-Process -FilePath (Join-Path $dest 'Watch-Hub.exe') -ArgumentList '--smoke-test', "--smoke-out=$out" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output '::error title=Smoke test::app timeout'; exit 1 }
+          if (-not (Test-Path $out)) { Write-Output "::error title=Smoke test::no result file, exit code $($p.ExitCode)"; exit 1 }
+          $raw = Get-Content $out -Raw
+          Write-Output $raw
+          $r = $raw | ConvertFrom-Json
+          $views = ($r.views.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
+          $msg = "ok=$($r.ok) v=$($r.version) events=$($r.stats.events) incidents=$($r.stats.incidents) findings=$($r.stats.findings) highRisk=$($r.stats.highRiskUsers) top=$($r.topRisk -join ',') views: $views errors: $($r.errors -join ' | ')"
+          if ($r.ok) { Write-Output "::notice title=Smoke test::$msg" } else { Write-Output "::error title=Smoke test::$msg" }
+          "## E2E smoke test`n`n``````json`n$raw`n``````" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if (-not $r.ok) { exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: Watch-Hub-Setup-win-x64-${{ github.run_number }}

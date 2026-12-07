@@ -40,7 +40,52 @@ app.on('second-instance', () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
 
+/**
+ * Режим самопроверки для CI: Watch-Hub.exe --smoke-test --smoke-out=result.json
+ * Загружает демо-данные во временный каталог, выполняет анализ, открывает GUI в скрытом окне,
+ * проходит по всем экранам, собирает ошибки консоли и записывает результат в JSON.
+ */
+async function runSmokeTest() {
+  const fs = require('fs');
+  const os = require('os');
+  const outArg = process.argv.find((a) => a.startsWith('--smoke-out='));
+  const out = outArg ? outArg.slice('--smoke-out='.length) : path.join(os.tmpdir(), 'watchhub-smoke.json');
+  const result = { ok: false, version: app.getVersion(), errors: [], views: {} };
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchhub-smoke-'));
+    api = createApi(dir);
+    ipcMain.handle('api', async (_e, method, arg) => api[method](arg || {}));
+    ipcMain.handle('appInfo', async () => ({ version: app.getVersion() }));
+    api.loadDemo();
+    const dash = api.getDashboard();
+    result.stats = { events: dash.stats.events, incidents: dash.stats.incidents, findings: dash.stats.findings, highRiskUsers: dash.stats.highRiskUsers, tookMs: dash.stats.tookMs };
+    result.topRisk = dash.topRisks.slice(0, 5).map((r) => `${r.user}:${r.score}`);
+    const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+    w.webContents.on('console-message', (...args) => {
+      const e = args[0] && typeof args[0] === 'object' && 'level' in args[0] ? args[0] : { level: args[1], message: args[2] };
+      if (e.level === 'error' || e.level === 3) result.errors.push(String(e.message));
+    });
+    w.webContents.on('render-process-gone', (_e, d) => result.errors.push('render-process-gone: ' + d.reason));
+    await w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await wait(1500);
+    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'help']) {
+      await w.webContents.executeJavaScript(`document.querySelector('[data-view="${v}"]').click()`);
+      await wait(700);
+      const info = await w.webContents.executeJavaScript(`({ len: document.getElementById('view').innerHTML.length, err: document.getElementById('view').innerHTML.includes('<h2>Ошибка</h2>') })`);
+      result.views[v] = info.err ? 'error' : info.len;
+      if (info.err || info.len < 500) result.errors.push('view ' + v + ' failed');
+    }
+    result.ok = result.errors.length === 0 && result.stats.incidents > 0;
+  } catch (e) {
+    result.errors.push(String(e && e.stack || e));
+  }
+  fs.writeFileSync(out, JSON.stringify(result, null, 2));
+  app.exit(result.ok ? 0 : 1);
+}
+
 app.whenReady().then(() => {
+  if (process.argv.includes('--smoke-test')) return runSmokeTest();
   api = createApi(path.join(app.getPath('userData'), 'data'));
 
   ipcMain.handle('api', async (_e, method, arg) => {

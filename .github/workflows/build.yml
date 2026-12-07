@@ -78,7 +78,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'WatchHubInstall'
           $inst = Start-Process -FilePath $exe.FullName -ArgumentList '/S', "/D=$dest" -PassThru
           if (-not $inst.WaitForExit(300000)) { $inst.Kill(); Write-Output '::error title=Smoke test::installer timeout'; exit 1 }
-          $files = @('Watch-Hub.exe', 'resources\app.asar', 'resources\collector\Collect-WatchHubEvents.ps1', 'resources\samples\sample-mail.eml')
+          $files = @('Watch-Hub.exe', 'resources\app.asar', 'resources\collector\Collect-WatchHubEvents.ps1', 'resources\samples\sample-mail.eml', 'resources\samples\scan-letter.eml', 'resources\app.asar.unpacked\node_modules\tesseract.js-core\tesseract-core-simd-lstm.wasm', 'resources\app.asar.unpacked\node_modules\@tesseract.js-data\rus\4.0.0_best_int\rus.traineddata.gz')
           foreach ($f in $files) {
             if (-not (Test-Path (Join-Path $dest $f))) { Write-Output "::error title=Smoke test::missing $f"; exit 1 }
           }
@@ -90,7 +90,7 @@ jobs:
           Write-Output $raw
           $r = $raw | ConvertFrom-Json
           $views = ($r.views.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
-          $msg = "ok=$($r.ok) v=$($r.version) events=$($r.stats.events) incidents=$($r.stats.incidents) findings=$($r.stats.findings) highRisk=$($r.stats.highRiskUsers) storage=$($r.storage.backend) restart=$($r.storage.afterRestart.analyzed)/$($r.storage.afterRestart.fromCache) adsi=[$($r.adsi)] top=$($r.topRisk -join ',') views: $views errors: $($r.errors -join ' | ')"
+          $msg = "ok=$($r.ok) v=$($r.version) events=$($r.stats.events) incidents=$($r.stats.incidents) findings=$($r.stats.findings) highRisk=$($r.stats.highRiskUsers) storage=$($r.storage.backend) restart=$($r.storage.afterRestart.analyzed)/$($r.storage.afterRestart.fromCache) ocr=[$($r.ocr)] top=$($r.topRisk -join ',') views: $views errors: $($r.errors -join ' | ') adsi=[$($r.adsi)]"
           if ($r.ok) { Write-Output "::notice title=Smoke test::$msg" } else { Write-Output "::error title=Smoke test::$msg" }
           "## E2E smoke test`n`n``````json`n$raw`n``````" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (-not $r.ok) { exit 1 }

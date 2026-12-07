@@ -1,7 +1,7 @@
 {
   "name": "watch-hub",
   "productName": "Watch-Hub",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Watch-Hub — система выявления инсайдерских рисков: утечки коммерческой информации, сговоры сотрудников, работа на конкурентов",
   "main": "src/main/main.js",
   "author": "Watch-Hub",
@@ -32,15 +32,43 @@
     "files": [
       "src/**/*",
       "resources/icon.png",
-      "package.json"
+      "package.json",
+      "!node_modules/tesseract.js-core/*.wasm.js",
+      "!node_modules/tesseract.js-core/tesseract-core.{js,wasm}",
+      "!node_modules/tesseract.js-core/tesseract-core-simd.{js,wasm}",
+      "!node_modules/tesseract.js-core/tesseract-core-relaxedsimd.{js,wasm}",
+      "!node_modules/@tesseract.js-data/*/4.0.0/**",
+      "!node_modules/tesseract.js/dist/**"
     ],
     "extraResources": [
-      { "from": "tools/collector", "to": "collector" },
-      { "from": "samples", "to": "samples" }
+      {
+        "from": "tools/collector",
+        "to": "collector"
+      },
+      {
+        "from": "samples",
+        "to": "samples"
+      }
     ],
     "asar": true,
+    "asarUnpack": [
+      "node_modules/tesseract.js/**",
+      "node_modules/tesseract.js-core/**",
+      "node_modules/@tesseract.js-data/**",
+      "node_modules/regenerator-runtime/**",
+      "node_modules/is-url/**",
+      "node_modules/wasm-feature-detect/**",
+      "node_modules/bmp-js/**"
+    ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "resources/icon.ico",
       "artifactName": "Watch-Hub-Setup-${version}.${ext}"
     },
@@ -53,10 +81,18 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Watch-Hub",
       "language": "1049",
-      "installerLanguages": ["ru_RU", "en_US"],
+      "installerLanguages": [
+        "ru_RU",
+        "en_US"
+      ],
       "multiLanguageInstaller": true,
       "license": "resources/license_ru.txt",
       "deleteAppDataOnUninstall": false
     }
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "@tesseract.js-data/rus": "1.0.0",
+    "tesseract.js": "7.0.0"
   }
 }

@@ -8,6 +8,9 @@
  *  S4. Петров (снабжение): аффилированный поставщик, откаты, переплата.
  *  S5. Новикова (маркетинг): стратегия в публичное облако.
  *  S6. Смирнов (ИТ): нелояльность.
+ *  S7. Иванов: нарастающая печать в последние 2 недели (тренд UEBA).
+ *  S8. Зайцев (склад): дробление закупки транспортных услуг под порог тендера.
+ *  S9. Козлов ↔ Морозов: ночная переписка перед синхронным копированием (временной мотив).
  * Все имена, адреса и данные вымышлены.
  */
 const { prng } = require('./util');
@@ -181,6 +184,27 @@ function generateDemo() {
   add({ ts: ts(11, 15, 2), user: 'smirnov', channel: 'messenger', from: mail('smirnov'), to: [mail('popov')], text: 'опять кинули с премией, сколько можно терпеть, уволюсь к лету' });
   add({ ts: ts(27, 21, 15), user: 'smirnov', channel: 'email', from: mail('smirnov'), to: ['a.smirnov.dev@gmail.com'],
     subject: 'backup', text: 'архив', attachments: [{ name: 'configs_backup.7z', size: 52e6, encrypted: true }], bytes: 52e6 });
+
+  // ---------- S7 (v0.5): Иванов — нарастающая печать карточек клиентов в последние две недели (тренд UEBA) ----------
+  // Без ГПСЧ и в конце генератора — не сдвигает последовательность остальных демо-данных.
+  let k = 0;
+  for (let day = 16; day < DAYS; day++) {
+    if (isWeekend(day)) continue;
+    k++;
+    add({ ts: ts(day, 18, 10), user: 'ivanov', channel: 'print', subject: 'Карточки клиентов', pages: 3 + 3 * k });
+  }
+
+  // ---------- S8 (v0.5): Зайцев — дробление закупки транспортных услуг под порог тендера (40 000) ----------
+  [[7, 38900], [8, 39500], [9, 37800], [10, 39950]].forEach(([day, amount], i) => {
+    deals.push({ id: 'DL-TR' + (i + 1), doc: 'ТР-' + (301 + i), date: ts(day, 11, 0).slice(0, 10), manager: 'zaycev', supplier: 'ЧУП «ТрансЛогик»', item: 'Транспортные услуги (перевозка)', price: amount, amount });
+  });
+
+  // ---------- S9 (v0.5): Козлов ↔ Морозов — ночная переписка перед синхронным копированием на USB (NIGHT_LINK) ----------
+  [[21, 22, 10, 'kozlov', 'morozov', 'ты ещё на складе?'], [21, 22, 25, 'morozov', 'kozlov', 'да, до полуночи'],
+    [22, 21, 40, 'kozlov', 'morozov', 'флешку взял? в четверг так же'], [23, 22, 50, 'morozov', 'kozlov', 'на месте, начинаю'],
+    [23, 23, 30, 'kozlov', 'morozov', 'готово, расходимся']].forEach(([day, h, m, a, b, text]) => {
+    add({ ts: ts(day, h, m), user: a, channel: 'messenger', from: mail(a), to: [mail(b)], text });
+  });
 
   events.sort((a, b) => a.ts.localeCompare(b.ts));
 

@@ -24,6 +24,7 @@ const fs = require('fs');
 const path = require('path');
 const { defaultPolicy } = require('./defaults');
 const { fnv1a } = require('./util');
+const { DEFAULT_OCR } = require('./ocr');
 
 function emptyData() {
   return {
@@ -32,6 +33,7 @@ function emptyData() {
     connectors: {
       imap: { host: '', port: 993, security: 'tls', user: '', passwordEnc: '', mailbox: 'INBOX', rejectUnauthorized: true, maxPerSync: 500, autoMinutes: 0, lastUid: 0, uidValidity: null, lastSync: null, lastResult: null },
       directory: { mode: 'windows', url: '', security: 'tls', bindDn: '', passwordEnc: '', baseDn: '', filter: '', rejectUnauthorized: true, markMissing: true, autoHours: 0, lastSync: null, lastResult: null },
+      ocr: { ...DEFAULT_OCR, lastResult: null },
     },
     meta: { createdAt: new Date().toISOString() },
   };

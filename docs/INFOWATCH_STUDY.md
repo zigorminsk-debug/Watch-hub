@@ -37,17 +37,18 @@
 | TM: лингвистический анализ, БКФ | `src/core/content.js`, словари в `defaults.js` | ✅ 6 тематических словарей с весами и учётом склонений |
 | TM: текстовые объекты | `content.js` + `textObjects` | ✅ карты (Луна), IBAN BY, УНП, ИНН, паспорт/ID РБ, телефоны, e-mail, договоры |
 | TM: эталонные документы | `src/core/fingerprint.js` | ✅ шинглы по 5 слов, FNV-1a, containment |
-| TM: выгрузки из БД | — | 🔜 ROADMAP (сейчас частично: MASS_PII — массив контактов) |
-| TM: бланки, печати, OCR, графика | — | 🔜 ROADMAP |
+| TM: выгрузки из БД | `src/core/dbprint.js` | ✅ отпечатки выгрузок (DB_LEAK, v0.2.0) |
+| TM: OCR, графика | `src/core/ocr.js`, `pdf.js` → `extractPdfImages` | ✅ OCR изображений и PDF-сканов (v0.5.0, tesseract.js rus+eng офлайн) |
+| TM: бланки, печати | — | 🔜 ROADMAP |
 | TM: контроль каналов | `src/core/rules.js` | ✅ почта, мессенджеры, веб, облака, USB, печать, файлы (анализ импортированных событий) |
 | TM: режим блокировки | — | ❌ Watch-Hub — аналитическая система (режим копии). См. ROADMAP |
 | Device Monitor | `tools/collector/Collect-WatchHubEvents.ps1` | ✅ сбор из журналов Windows (USB, печать, аудит файлов, входы) — без скрытого агента |
-| Vision | `src/core/graph.js`, `src/renderer/graph-view.js` | ✅ граф, паттерны сговора, группы |
-| Prediction | `src/core/behavior.js`, `engine.js` | ✅ индивидуальные нормы, peer-group, группы риска, объяснимый скоринг |
+| Vision | `src/core/graph.js`, `community.js`, `src/renderer/graph-view.js` | ✅ граф, паттерны сговора, сообщества Louvain (раскраска графа), группы риска, ночная переписка |
+| Prediction | `src/core/behavior.js`, `engine.js` | ✅ индивидуальные нормы с сезонностью, peer-group, тренды перед увольнением, доступ вне роли, группы риска, объяснимый скоринг |
 | Data Discovery | — | 🔜 ROADMAP |
 | Досье, вердикты, отчёты | `api.js`, `report.js`, GUI | ✅ |
 | — (собственное) | `src/core/watermark.js` | ✅ **canary trap**: невидимые метки в копиях документов для поиска источника утечки |
-| — (собственное) | `graph.js` AFFILIATION / DEAL_CONC / OVERPRICE | ✅ конфликт интересов и откаты по данным закупок |
+| — (собственное) | `graph.js` AFFILIATION, `procurement.js` DEAL_CONC / OVERPRICE / SPLIT_PURCHASE | ✅ конфликт интересов, откаты и дробление закупок по данным 1С |
 | — (собственное) | honeytokens | ✅ ловушки в базах данных |
 
 ## 4. Что сознательно не переносится

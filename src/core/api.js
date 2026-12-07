@@ -22,7 +22,10 @@ const directory = require('./directory');
 const { parseCsv, parseEml, normalizeEvent } = require('./importers');
 const { decodeBuffer } = require('./extract');
 const { ImapClient } = require('./imap');
+const ocrLib = require('./ocr');
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 
 /** Хранение секретов по умолчанию (браузерный режим/тесты): только обфускация. В Electron — DPAPI (safeStorage). */
 const plainSecrets = {
@@ -51,6 +54,7 @@ const AUDITED = {
   saveImapSettings: (a) => `Настройки IMAP: ${a.settings && a.settings.user}@${a.settings && a.settings.host}`,
   imapSync: (a, r) => `Синхронизация IMAP: получено ${r.fetched}, новых событий ${r.added}`,
   saveDirectorySettings: (a) => `Настройки каталога: ${(a.settings || {}).mode || ''} ${(a.settings || {}).url || ''} ${(a.settings || {}).baseDn || ''}`.trim(),
+  saveOcrSettings: (a) => `Настройки OCR: ${(a.settings || {}).enabled === false ? 'выключено' : 'включено'}${(a.settings || {}).langs ? ', языки ' + a.settings.langs : ''}`,
   directorySync: (a, r) => `Синхронизация каталога: записей ${r.entries}, добавлено ${r.added}, обновлено ${r.updated}, уволено ${r.dismissed}`,
 };
 
@@ -62,6 +66,30 @@ function createApi(dataDir, options = {}) {
   const actor = options.actor || (() => { try { return os.userInfo().username; } catch (_) { return 'unknown'; } })();
   let syncing = false;
   let cache = null;
+  const ocr = options.ocr || new ocrLib.OcrService({ dataDir, log: (m) => console.error(m) });
+  const samplesDir = options.samplesDir || [process.resourcesPath && path.join(process.resourcesPath, 'samples'), path.join(__dirname, '..', '..', 'samples')]
+    .find((p) => p && fs.existsSync(p));
+  const ocrSettings = () => ({ ...ocrLib.DEFAULT_OCR, ...(d().connectors.ocr || {}) });
+  /** OCR вложений с _raw; результат кратко пишется в connectors.ocr.lastResult. */
+  const runOcr = async (events, label) => {
+    const st = await ocrLib.processPendingOcr(events, ocr, ocrSettings());
+    if (st.candidates) d().connectors.ocr.lastResult = { at: new Date().toISOString(), source: label, ...st };
+    return st;
+  };
+  const ocrStatLine = (st) => (st.candidates ? `OCR: вложений-изображений/сканов ${st.candidates}, распознано ${st.recognized} (страниц ${st.images}, символов ${st.chars}, ${(st.ms / 1000).toFixed(1)} с)` +
+    `${st.skipped ? `, пропущено ${st.skipped}` : ''}${st.failed ? `, ошибок ${st.failed}: ${st.errors.join('; ')}` : ''}` +
+    `${!ocrSettings().enabled ? ' — OCR выключен в «Коннекторах»' : !ocr.available(ocrSettings().langs) ? ' — движок OCR недоступен' : ''}` : '');
+  /** Текст файла с OCR-резервом для изображений и PDF-сканов. */
+  const extractWithOcr = async (name, buf) => {
+    const ex = extractText(name, buf);
+    const s = ocrSettings();
+    if (!ocrLib.needsOcr(name, buf, ex, { ...s, minBytes: 0 }) || !s.enabled || !ocr.available(s.langs)) {
+      if (!ex.supported && ocrLib.isImageName(name)) ex.error = s.enabled ? 'движок OCR недоступен' : 'OCR выключен в «Коннекторах»';
+      return ex;
+    }
+    const r = await ocrLib.ocrFile(ocr, name, buf, s);
+    return { ...ex, text: [ex.text, r.text].filter(Boolean).join('\n'), supported: true, ocr: true, ocrConfidence: r.confidence, ocrImages: r.images, ocrMs: r.ms };
+  };
   // Кеш поканального анализа событий (инкрементальный режим): переживает invalidate(),
   // сбрасывается движком сам при смене подписи (политика, справочники, эталоны, базы).
   const acache = { sig: null, map: new Map(), dirty: new Map() };
@@ -205,13 +233,13 @@ function createApi(dataDir, options = {}) {
       const findingUsers = new Set(r.findings.flatMap((f) => f.users));
       let edges = r.graph.edges.filter((e) => e.count >= minCount);
       if (onlySuspicious) {
-        edges = edges.filter((e) => e.relay || e.suspicious || e.sensitive || e.conspiracy ||
+        edges = edges.filter((e) => e.relay || e.suspicious || e.night || e.sensitive || e.conspiracy ||
           (findingUsers.has(e.source) && findingUsers.has(e.target)) ||
           ['competitor', 'personal'].includes((r.graph.nodes.find((n) => n.id === e.target) || {}).kind) && (risky.get(e.source) || 0) >= 25);
       }
       const ids = new Set(edges.flatMap((e) => [e.source, e.target]));
       const nodes = r.graph.nodes.filter((n) => ids.has(n.id)).map((n) => ({ ...n, risk: risky.get(n.id) || 0 }));
-      return { nodes, edges, groups: r.groups };
+      return { nodes, edges, groups: r.groups, communities: r.graph.communities || [], modularity: r.graph.modularity || 0 };
     },
 
     getPolicy() { return d().policy; },
@@ -235,8 +263,11 @@ function createApi(dataDir, options = {}) {
       return { analysis: analyzeText(text, d().policy), fingerprints: matchFingerprints(text, d().fingerprints, 0.05), dbMatches: matchDbPrints(text, d().dbPrints || [], 1) };
     },
 
-    importFiles({ files }) {
+    async importFiles({ files }) {
       const res = importFiles(files || [], d().policy);
+      let ocrStats = null;
+      try { ocrStats = await runOcr(res.events, 'импорт'); } finally { ocrLib.dropPending(res.events); }
+      if (ocrStats && ocrStats.candidates) res.stats.push(ocrStatLine(ocrStats));
       const x = d();
       const ids = new Set(x.events.map((e) => e.id));
       let added = 0;
@@ -265,7 +296,7 @@ function createApi(dataDir, options = {}) {
       x.events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
       store.save();
       invalidate();
-      return { added, duplicates: res.events.length - added, employees: res.employees.length - empStats.unmatched.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors, stats: res.stats };
+      return { added, duplicates: res.events.length - added, employees: res.employees.length - empStats.unmatched.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors, stats: res.stats, ocr: ocrStats };
     },
 
     listEmployees() {
@@ -277,11 +308,11 @@ function createApi(dataDir, options = {}) {
 
     listFingerprints() { return d().fingerprints.map((f) => ({ id: f.id, name: f.name, category: f.category, createdAt: f.createdAt, words: f.words, shingles: f.hashes.length })); },
 
-    addFingerprint({ name, base64, text, category }) {
+    async addFingerprint({ name, base64, text, category }) {
       let body = text;
       if (base64) {
-        const ex = extractText(name, Buffer.from(base64, 'base64'));
-        if (!ex.supported) throw new Error('Формат не поддерживается: используйте txt, docx, xlsx, pptx, odt, html');
+        const ex = await extractWithOcr(name, Buffer.from(base64, 'base64'));
+        if (!ex.supported) throw new Error('Формат не поддерживается: используйте txt, docx, xlsx, pptx, odt, html, pdf или изображение (png/jpg — через OCR)' + (ex.error ? ` (${ex.error})` : ''));
         if (ex.encrypted) throw new Error('Документ зашифрован');
         body = ex.text;
       }
@@ -301,7 +332,44 @@ function createApi(dataDir, options = {}) {
     },
 
     extractText({ name, base64 }) {
-      return extractText(name, Buffer.from(base64, 'base64'));
+      return extractWithOcr(name, Buffer.from(base64, 'base64'));
+    },
+
+    // ---------- OCR ----------
+    saveOcrSettings({ settings }) {
+      const cur = d().connectors.ocr;
+      const s = settings || {};
+      const next = { ...cur };
+      if (s.enabled !== undefined) next.enabled = !!s.enabled;
+      if (s.langs !== undefined) {
+        const langs = String(s.langs).split(/[+,\s]+/).filter((l) => /^[a-z_]{3,8}$/.test(l));
+        if (!langs.length) throw new Error('Укажите языки OCR, например rus+eng');
+        next.langs = langs.join('+');
+      }
+      for (const k of ['maxImagesPerImport', 'maxPdfPages', 'timeoutSec']) if (s[k] !== undefined && s[k] !== '') next[k] = Math.max(1, Math.round(Number(s[k]) || 1));
+      if (s.minKb !== undefined && s.minKb !== '') next.minBytes = Math.max(0, Math.round(Number(s.minKb) * 1024) || 0);
+      d().connectors.ocr = next;
+      store.save();
+      return api.getConnectors();
+    },
+
+    /** Проверка OCR: на переданном файле или на встроенном образце scan-sebestoimost.png. */
+    async ocrTest({ name, base64 } = {}) {
+      const s = ocrSettings();
+      if (!ocr.available(s.langs)) throw new Error(`Движок OCR или языковые модели (${s.langs}) недоступны`);
+      let buf;
+      if (base64) buf = Buffer.from(base64, 'base64');
+      else {
+        if (!samplesDir) throw new Error('Не найден каталог samples с образцом');
+        name = 'scan-sebestoimost.png';
+        buf = fs.readFileSync(path.join(samplesDir, name));
+      }
+      const t0 = Date.now();
+      const r = await ocrLib.ocrFile(ocr, name, buf, s);
+      if (!r.images) throw new Error('В файле нет изображений для распознавания (поддерживаются png, jpg, bmp, webp, pbm и PDF-сканы JPEG/Flate)');
+      const a = analyzeText(r.text, d().policy);
+      return { name, text: r.text.slice(0, 5000), chars: r.text.length, confidence: r.confidence, images: r.images, ms: Date.now() - t0,
+        categories: Object.values(a.categories).map((c) => c.name), engine: ocr.info(s.langs).engine };
     },
 
     watermarkCreate({ docName, text, recipients, methods }) {
@@ -358,7 +426,9 @@ function createApi(dataDir, options = {}) {
     // ---------- Коннектор IMAP (журналирующий ящик) ----------
     getConnectors() {
       const strip = (o) => { const c = { ...o, hasPassword: !!o.passwordEnc }; delete c.passwordEnc; return c; };
-      return { imap: strip(d().connectors.imap), directory: { ...strip(d().connectors.directory), defaultFilter: directory.DEFAULT_FILTER_AD }, secretsMode: secrets.mode, syncing, platform: process.platform };
+      const o = ocrSettings();
+      return { imap: strip(d().connectors.imap), directory: { ...strip(d().connectors.directory), defaultFilter: directory.DEFAULT_FILTER_AD },
+        ocr: { ...o, ...ocr.info(o.langs) }, secretsMode: secrets.mode, syncing, platform: process.platform };
     },
 
     saveImapSettings({ settings }) {
@@ -407,19 +477,27 @@ function createApi(dataDir, options = {}) {
         const uids = all.slice(0, limit);
         result.remaining = all.length - uids.length;
         const ids = new Set(d().events.map((e) => e.id));
+        const ocrTotal = { candidates: 0, recognized: 0 };
         for (let i = 0; i < uids.length; i += 25) {
           const batch = await cli.fetchRaw(uids.slice(i, i + 25));
+          const fresh = [];
           for (const m of batch) {
             result.fetched++;
             try {
               const ev = parseEml(m.raw.toString('latin1'));
               if (!ev.id) delete ev.id;
               const n = normalizeEvent({ ...ev, source: 'imap', imapUid: m.uid });
-              if (!ids.has(n.id)) { d().events.push(n); ids.add(n.id); result.added++; }
+              if (!ids.has(n.id)) { fresh.push(n); ids.add(n.id); }
             } catch (_) { result.errors++; }
             if (m.uid > (c.lastUid || 0)) c.lastUid = m.uid;
           }
+          try {
+            const st = await runOcr(fresh, 'IMAP');
+            ocrTotal.candidates += st.candidates; ocrTotal.recognized += st.recognized;
+          } catch (_) { /* OCR не должен срывать синхронизацию */ } finally { ocrLib.dropPending(fresh); }
+          for (const n of fresh) { d().events.push(n); result.added++; }
         }
+        if (ocrTotal.candidates) result.ocr = ocrTotal;
         d().events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
         c.lastSync = new Date().toISOString();
         c.lastResult = { ...result, at: c.lastSync };
@@ -518,7 +596,7 @@ function createApi(dataDir, options = {}) {
   };
 
   // Служебные методы (не вызываются из интерфейса — см. INTERNAL_METHODS)
-  api.close = () => store.close();
+  api.close = () => { ocr.close().catch(() => {}); store.close(); };
   api.getStats = () => ({ ...result().stats, storage: store.info() });
 
   // Обёртка журнала действий аналитика

@@ -78,8 +78,22 @@ async function runSmokeTest() {
       const t = await api.directoryTest({ settings: { mode: 'windows' } });
       result.adsi = 'ok entries=' + t.entries;
     } catch (e) {
-      result.adsi = (e.code === 'ADSI_OUTPUT' ? 'SCRIPT-FAIL: ' : 'expected-error: ') + String(e.message).slice(0, 140);
+      result.adsi = (e.code === 'ADSI_OUTPUT' ? 'SCRIPT-FAIL: ' : 'expected-error: ') + String(e.message).replace(/\s+/g, ' ').slice(0, 140);
       if (e.code === 'ADSI_OUTPUT') result.errors.push('ADSI script failed: ' + e.message);
+    }
+    // OCR в упакованном приложении: worker_threads + wasm из app.asar.unpacked, модели rus+eng офлайн
+    try {
+      const t = await api.ocrTest({});
+      result.ocr = `ok ${t.ms}ms conf=${t.confidence} chars=${t.chars}`;
+      if (!t.categories.includes('Коммерческая тайна')) result.errors.push('OCR: category not found in: ' + t.text.slice(0, 200));
+      const fsx = require('fs');
+      const eml = path.join(process.resourcesPath, 'samples', 'scan-letter.eml');
+      const imp = await api.importFiles({ files: [{ name: 'scan-letter.eml', base64: fsx.readFileSync(eml).toString('base64') }] });
+      result.ocr += ` eml=${imp.ocr ? imp.ocr.recognized : 0}/${imp.ocr ? imp.ocr.candidates : 0}`;
+      if (!imp.ocr || imp.ocr.recognized !== 1) result.errors.push('OCR import failed: ' + JSON.stringify(imp.ocr));
+    } catch (e) {
+      result.ocr = 'FAIL: ' + String(e.message).replace(/\s+/g, ' ').slice(0, 200);
+      result.errors.push('OCR failed: ' + e.message);
     }
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     w.webContents.on('console-message', (...args) => {

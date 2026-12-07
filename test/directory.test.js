@@ -117,7 +117,7 @@ test('AD по LDAP: постраничная синхронизация, сли�
   const dir = tmp('wh-ad-');
   const api = createApi(dir, { actor: 'tester' });
   t.after(() => { server.close(); api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;status;emails;personalEmails;adDn\n' +
+  await api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;status;emails;personalEmails;adDn\n' +
     'ivanov;Иванов Алексей;Продажи;notice;ivanov@watchco.by;ivanov.private@gmail.com;\n' +
     'petrov;Петров Сергей;Снабжение;active;;;\nkozlov;Козлов Дмитрий;Продажи;active;;;\nlebedev;Лебедев Игорь;Продажи;active;;;\n' +
     'smirnov;Смирнов Артём;ИТ;active;;;CN=Смирнов Артём,OU=Users,DC=watchco,DC=local\n' +
@@ -204,15 +204,15 @@ test('1С: XLSX-отчёт с заголовком не в первой стро
   assert.strictEqual(r.kind, 'deals');
   assert.strictEqual(r.headerRow, 4);
   assert.strictEqual(r.deals.length, 1, 'строка «Итого» пропущена');
-  assert.deepStrictEqual({ ...r.deals[0], id: undefined }, { id: undefined, date: excelDate(46329), supplier: 'ООО "СтройПоставка"', item: 'Профнастил С8', qty: '1000', price: '31.5', amount: '31500', manager: 'Петров Сергей Николаевич' });
+  assert.deepStrictEqual({ ...r.deals[0], id: undefined }, { id: undefined, doc: '0000-000201', date: excelDate(46329), supplier: 'ООО "СтройПоставка"', item: 'Профнастил С8', qty: '1000', price: '31.5', amount: '31500', manager: 'Петров Сергей Николаевич' });
 });
 
-test('1С: CSV-выгрузки и CommerceML → справочники и закупки; новая аффилированность', () => {
+test('1С: CSV-выгрузки и CommerceML → справочники и закупки; новая аффилированность', async () => {
   const dir = tmp('wh-1c-');
   const api = createApi(dir);
   api.loadDemo();
   const files = ['1c-sotrudniki.csv', '1c-kontragenty.csv', '1c-postupleniya.csv', '1c-commerceml.xml'].map((n) => ({ name: n, base64: fs.readFileSync(path.join(SAMPLES, n)).toString('base64') }));
-  const r = api.importFiles({ files });
+  const r = await api.importFiles({ files });
   assert.deepStrictEqual(r.errors, []);
   assert.ok(r.stats.some((s) => s.includes('Новиков Пётр Ильич')), 'несопоставленный сотрудник указан');
   const E = Object.fromEntries(api.listEmployees().map((e) => [e.login, e]));

@@ -4,7 +4,8 @@
  * Поддерживает: несжатые и FlateDecode-потоки, объектные потоки (ObjStm, PDF 1.5+),
  * операторы Tj / TJ / ' / ", шрифты с ToUnicode CMap (bfchar/bfrange, в т.ч. Identity-H — кириллица),
  * простые шрифты с /Encoding /Differences (имена afii100xx, uniXXXX), WinAnsi.
- * Не поддерживает: шифрованные PDF (возвращается encrypted:true), LZW/ASCII85/DCT, сканы (нужен OCR).
+ * Не поддерживает: шифрованные PDF (возвращается encrypted:true), LZW/ASCII85.
+ * Сканы: extractPdfImages() достаёт растровые страницы (JPEG / Flate→PNG) для OCR (ocr.js).
  */
 const zlib = require('zlib');
 
@@ -304,4 +305,82 @@ function extractPdf(buf) {
   return { text, pages: pages.length };
 }
 
-module.exports = { extractPdf, parseCMap, glyphToChar };
+// ---------- Изображения (для OCR сканов) ----------
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c; }
+  return t;
+})();
+function crc32(buf) {
+  let c = -1;
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ -1) >>> 0;
+}
+function pngChunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+/** PNG из «сырых» строк пикселей. filtered=true — каждая строка уже начинается с байта PNG-фильтра. */
+function makePng(width, height, bitDepth, colors, rows, filtered) {
+  const rowBytes = Math.ceil((width * colors * bitDepth) / 8);
+  let data = rows;
+  if (!filtered) {
+    data = Buffer.alloc(height * (rowBytes + 1));
+    for (let y = 0; y < height; y++) rows.copy(data, y * (rowBytes + 1) + 1, y * rowBytes, (y + 1) * rowBytes);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = bitDepth; ihdr[9] = colors === 3 ? 2 : 0; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', zlib.deflateSync(data)), pngChunk('IEND', Buffer.alloc(0))]);
+}
+
+/**
+ * Растровые изображения страниц (сканы) из PDF — для OCR.
+ * Поддерживается: DCTDecode (JPEG — отдаётся как есть), FlateDecode с 1/8 бит на компонент
+ * в DeviceGray/DeviceRGB (перепаковывается в PNG, в т.ч. с PNG-предиктором).
+ * Не поддерживается: CCITTFax, JBIG2, JPX, Indexed/CMYK — такие изображения пропускаются (skipped).
+ * @returns {{images: Array<{format, data, width, height}>, skipped: number, encrypted?: boolean}}
+ */
+function extractPdfImages(buf, opts = {}) {
+  const max = opts.max || 20;
+  const minPixels = opts.minPixels || 40000;
+  const head = buf.slice(0, 1024).toString('latin1');
+  if (!head.includes('%PDF')) throw new Error('Не PDF');
+  const objs = parseObjects(buf);
+  const images = [];
+  let skipped = 0;
+  for (const o of objs.values()) {
+    if (images.length >= max) break;
+    if (!o.rawStream || !/\/Subtype\s*\/Image/.test(o.dict) || /\/ImageMask\s+true/.test(o.dict)) continue;
+    const width = +(o.dict.match(/\/Width\s+(\d+)/) || [])[1];
+    const height = +(o.dict.match(/\/Height\s+(\d+)/) || [])[1];
+    if (!width || !height || width * height < minPixels) continue;
+    const filt = (o.dict.match(/\/Filter\s*(\[[^\]]*\]|\/\w+)/) || [])[1] || '';
+    if (/DCTDecode/.test(filt) && !/(Flate|LZW|ASCII)/.test(filt)) {
+      images.push({ format: 'jpg', data: o.rawStream, width, height });
+      continue;
+    }
+    if (/FlateDecode/.test(filt) && !/(DCT|JPX|CCITT|JBIG2|LZW|ASCII)/.test(filt) && o.stream && !/\/Indexed|\/DeviceCMYK|\/Separation|\/DeviceN/.test(o.dict)) {
+      const bpc = +(o.dict.match(/\/BitsPerComponent\s+(\d+)/) || [])[1] || 8;
+      if (bpc !== 8 && bpc !== 1) { skipped++; continue; }
+      const predictor = +(o.dict.match(/\/Predictor\s+(\d+)/) || [])[1] || 1;
+      if (predictor > 1 && predictor < 10) { skipped++; continue; } // TIFF-предиктор — редкость
+      const filtered = predictor >= 10;
+      const cands = /\/DeviceGray|\/CalGray/.test(o.dict) ? [1] : /\/DeviceRGB|\/CalRGB/.test(o.dict) ? [3] : [1, 3];
+      const colors = cands.find((c) => {
+        const rb = Math.ceil((width * c * bpc) / 8);
+        return o.stream.length >= height * (rb + (filtered ? 1 : 0)) && o.stream.length < height * (rb + (filtered ? 1 : 0)) + rb + 16;
+      });
+      if (!colors || (bpc === 1 && colors !== 1)) { skipped++; continue; }
+      try { images.push({ format: 'png', data: makePng(width, height, bpc, colors, o.stream, filtered), width, height }); } catch (_) { skipped++; }
+      continue;
+    }
+    skipped++;
+  }
+  return { images, skipped };
+}
+
+module.exports = { extractPdf, extractPdfImages, makePng, parseCMap, glyphToChar };

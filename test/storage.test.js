@@ -92,7 +92,7 @@ test('SQLite: миграция с JSON-хранилища v0.2', { skip: !hasSql
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('API на SQLite: кеш анализа переживает перезапуск, импорт анализирует только новое', { skip: !hasSqlite && 'node:sqlite недоступен' }, () => {
+test('API на SQLite: кеш анализа переживает перезапуск, импорт анализирует только новое', { skip: !hasSqlite && 'node:sqlite недоступен' }, async () => {
   const dir = tmp('wh-inc-');
   const a1 = createApi(dir);
   a1.loadDemo();
@@ -110,7 +110,7 @@ test('API на SQLite: кеш анализа переживает перезап
   assert.strictEqual(st2.analyzed, 0, 'после перезапуска всё из кеша');
   assert.strictEqual(st2.fromCache, total);
   assert.strictEqual(a2.getIncident({ id: firstInc.id }).incident.status, 'confirmed');
-  a2.importFiles({ files: [{ name: 'e.csv', text: 'ts;user;channel;action;url\n2026-11-28T23:10:00;ivanov;web;visit;https://rabota.by/vacancy/1\n' }] });
+  await a2.importFiles({ files: [{ name: 'e.csv', text: 'ts;user;channel;action;url\n2026-11-28T23:10:00;ivanov;web;visit;https://rabota.by/vacancy/1\n' }] });
   const st3 = a2.getStats();
   assert.strictEqual(st3.analyzed, 1);
   assert.strictEqual(st3.fromCache, total);

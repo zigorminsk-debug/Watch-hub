@@ -21,7 +21,9 @@
    ▲ импорт: JSON / NDJSON / CSV / EML     tools/collector/*.ps1 (журналы Windows)
 ```
 
-* **Ядро (`src/core`) — чистый Node.js без зависимостей** и без нативных модулей: тестируется `node --test`, одинаково работает в Electron и в браузерном режиме.
+* **Ядро (`src/core`) — чистый Node.js без нативных модулей**: тестируется `node --test`, одинаково работает в Electron и в браузерном режиме.
+  Единственная runtime-зависимость (с v0.5.0) — **tesseract.js** + языковые модели `@tesseract.js-data/rus|eng` для OCR
+  (JS + WebAssembly, без нативного кода). Она опциональна: `ocr.js` подключает её лениво, без неё импорт работает без OCR.
 * **GUI — обычный HTML** без фреймворков и сборщиков: правка → перезапуск.
 * **Один API** (`createApi(dataDir)`) — все методы принимают объект, возвращают JSON. В Electron вызываются через IPC-канал `api`, в браузерном режиме — через HTTP.
 
@@ -34,7 +36,8 @@
 | `content.js` | Словари (Unicode-границы слов, склонения), текстовые объекты (+Луна), honeytoken'ы, упоминания конкурентов |
 | `fingerprint.js` | Цифровые отпечатки (шинглы 5 слов), сравнение containment |
 | `extract.js` | Текст из txt/html/docx/xlsx/pptx/odt/pdf (свой ZIP-ридер на zlib) |
-| `pdf.js` | PDF без зависимостей: FlateDecode, ObjStm, ToUnicode/Identity-H, Differences, WinAnsi/1251 |
+| `pdf.js` | PDF без зависимостей: FlateDecode, ObjStm, ToUnicode/Identity-H, Differences, WinAnsi/1251; `extractPdfImages` — растровые страницы сканов (JPEG как есть, Flate → PNG) |
+| `ocr.js` | OCR (tesseract.js, worker_threads, модели rus+eng офлайн): `OcrService` (очередь, тайм-аут, выгрузка после простоя), `needsOcr`, `ocrFile`, `processPendingOcr` (вложения с `_raw`) |
 | `weblogs.js` | Журналы прокси Squid / W3C Extended / Apache combined → агрегированные веб-события |
 | `dbprint.js` | Отпечатки выгрузок БД (солёные хеши ячеек), поиск записей в тексте событий |
 | `ldap.js` | LDAP v3 клиент: BER, bind, search с Paged Results, LDAPS/StartTLS, фильтры RFC 4515 (вкл. extensible match) |
@@ -44,13 +47,15 @@
 | `imap.js` | Минимальный IMAP-клиент (TLS/STARTTLS, LOGIN, EXAMINE, UID SEARCH/FETCH) только на чтение |
 | `importers.js` | Разбор CSV (автоопределение разделителя и типа), JSON/NDJSON, EML (MIME, base64/QP, RFC 2047, кодировки) |
 | `rules.js` | Анализ одного события: направление (входящее/исходящее), классификация адресатов/URL, 22 правила инцидентов |
-| `behavior.js` | UEBA: дневные метрики, z-score от личной нормы и от коллег |
-| `graph.js` | Граф коммуникаций, паттерны сговора, аффилированность, закупки, группы |
+| `behavior.js` | UEBA: дневные метрики по календарю, z-score от личной нормы с сезонностью (будни/выходные), от коллег; тренд за N дней; доступ к сетевым ресурсам вне роли |
+| `graph.js` | Граф коммуникаций, паттерны сговора (вкл. NIGHT_LINK), аффилированность, сообщества и группы риска (Louvain) |
+| `community.js` | Louvain для взвешенного неориентированного графа (детерминированный), модулярность |
+| `procurement.js` | Закупки: DEAL_CONC, OVERPRICE, SPLIT_PURCHASE (дробление под порог тендера; строки одного документа `doc` = одна закупка) |
 | `engine.js` | Оркестрация, стабильные ID инцидентов, вердикты, скоринг, группы риска |
 | `watermark.js` | Canary trap: zero-width и homoglyph метки |
 | `report.js` | Автономный HTML-отчёт |
 | `store.js` | `openStore()`: SQLite (`node:sqlite`, WAL; таблицы `kv`, `events`, `analysis`) или запасной JSON-файл; миграция JSON → SQLite |
-| `demo.js` | Демо-компания с 6 сценариями угроз (детерминированный ГПСЧ) |
+| `demo.js` | Демо-компания с 9 сценариями угроз (детерминированный ГПСЧ; сценарии S7–S9 добавлены в конце без ГПСЧ) |
 | `api.js` | Публичный API для GUI; IMAP-синхронизация; журнал действий аналитика (обёртка над изменяющими методами); секреты через внедряемый `options.secrets` (DPAPI в Electron) |
 
 ## Поток анализа (`engine.run`)

@@ -4,6 +4,7 @@
  * Формат описан в docs/DATA_FORMAT.md.
  */
 const { extractText, decodeBuffer } = require('./extract');
+const { needsOcr } = require('./ocr');
 const { fnv1a, cleanEmail } = require('./util');
 const { parseWebLog, detectWebLog } = require('./weblogs');
 const { parseOneC, tableToRecords } = require('./onec');
@@ -140,7 +141,10 @@ function parseMime(raw, out) {
   const dec = decodeBody(body, h['content-transfer-encoding'], param(ct, 'charset'));
   if (filename || /attachment/i.test(disp)) {
     const ex = extractText(filename || 'file.bin', dec.buf);
-    out.attachments.push({ name: filename || 'attachment', size: dec.buf.length, text: ex.text ? ex.text.slice(0, 200000) : undefined, encrypted: ex.encrypted || undefined });
+    const att = { name: filename || 'attachment', size: dec.buf.length, text: ex.text ? ex.text.slice(0, 200000) : undefined, encrypted: ex.encrypted || undefined };
+    // Изображения и PDF-сканы: буфер для OCR (ocr.processPendingOcr распознаёт и удаляет _raw)
+    if (needsOcr(att.name, dec.buf, ex)) Object.defineProperty(att, '_raw', { value: dec.buf, enumerable: false, configurable: true, writable: true });
+    out.attachments.push(att);
   } else if (/^text\/plain/i.test(ct)) out.text.push(dec.text());
   else if (/^text\/html/i.test(ct) && !out.text.length) out.html.push(dec.text().replace(/<[^>]+>/g, ' '));
   return h;

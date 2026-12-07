@@ -4,7 +4,7 @@
  * Узлы: сотрудники (цвет = уровень риска), внешние адреса (личные, конкуренты, контрагенты).
  * Рёбра: красные — ретрансляция/подозрительные, оранжевые — конфиденциальное содержимое.
  */
-window.GraphView = function GraphView(canvas, data, { onNodeClick } = {}) {
+window.GraphView = function GraphView(canvas, data, { onNodeClick, colorBy = 'risk' } = {}) {
   const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   let W = 0, H = 0;
@@ -17,6 +17,8 @@ window.GraphView = function GraphView(canvas, data, { onNodeClick } = {}) {
 
   const KIND_COLOR = { competitor: '#e11d48', personal: '#f59e0b', counterparty: '#10b981', external: '#94a3b8' };
   const riskColor = (r) => (r >= 75 ? '#b91c1c' : r >= 50 ? '#ef4444' : r >= 25 ? '#f59e0b' : '#3b82f6');
+  const COMMUNITY = ['#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ec4899', '#14b8a6', '#eab308', '#6366f1', '#84cc16', '#f97316', '#06b6d4', '#d946ef'];
+  const communityColor = (c) => (c === undefined || c === null ? '#94a3b8' : COMMUNITY[c % COMMUNITY.length]);
   const nodes = data.nodes.map((n, i) => ({ ...n, x: W / 2 + Math.cos(i) * 200 * Math.random(), y: H / 2 + Math.sin(i) * 200 * Math.random(), vx: 0, vy: 0 }));
   const idx = new Map(nodes.map((n) => [n.id, n]));
   const edges = data.edges.map((e) => ({ ...e, s: idx.get(e.source), t: idx.get(e.target) })).filter((e) => e.s && e.t);
@@ -58,14 +60,14 @@ window.GraphView = function GraphView(canvas, data, { onNodeClick } = {}) {
     ctx.translate(view.x, view.y); ctx.scale(view.k, view.k);
     for (const e of edges) {
       const bad = e.relay || e.suspicious || e.conspiracy;
-      ctx.strokeStyle = bad ? 'rgba(239,68,68,.9)' : e.sensitive ? 'rgba(245,158,11,.75)' : 'rgba(100,116,139,.35)';
+      ctx.strokeStyle = bad ? 'rgba(239,68,68,.9)' : e.night ? 'rgba(168,85,247,.85)' : e.sensitive ? 'rgba(245,158,11,.75)' : 'rgba(100,116,139,.35)';
       ctx.lineWidth = Math.min(6, 0.6 + Math.log2(1 + e.count) * 0.6) + (bad ? 1.5 : 0);
       ctx.setLineDash(e.relay ? [6, 4] : []);
       ctx.beginPath(); ctx.moveTo(e.s.x, e.s.y); ctx.lineTo(e.t.x, e.t.y); ctx.stroke();
     }
     ctx.setLineDash([]);
     for (const n of nodes) {
-      ctx.fillStyle = n.kind === 'employee' ? riskColor(n.risk || 0) : KIND_COLOR[n.kind] || '#94a3b8';
+      ctx.fillStyle = colorBy === 'community' ? communityColor(n.community) : n.kind === 'employee' ? riskColor(n.risk || 0) : KIND_COLOR[n.kind] || '#94a3b8';
       ctx.beginPath();
       if (n.kind === 'employee') ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
       else { ctx.rect(n.x - n.r, n.y - n.r, n.r * 2, n.r * 2); }
@@ -78,7 +80,7 @@ window.GraphView = function GraphView(canvas, data, { onNodeClick } = {}) {
     }
     ctx.restore();
     if (hover) {
-      const lines = [hover.label || hover.id, hover.kind === 'employee' ? `${hover.department || ''} • риск ${hover.risk || 0}` : ({ competitor: 'Конкурент', personal: 'Личная почта', counterparty: 'Контрагент', external: 'Внешний адрес' }[hover.kind] || hover.kind) + (hover.competitor ? ': ' + hover.competitor : '')];
+      const lines = [hover.label || hover.id, hover.kind === 'employee' ? `${hover.department || ''} • риск ${hover.risk || 0}${hover.community !== undefined ? ' • сообщество ' + (hover.community + 1) : ''}` : ({ competitor: 'Конкурент', personal: 'Личная почта', counterparty: 'Контрагент', external: 'Внешний адрес' }[hover.kind] || hover.kind) + (hover.competitor ? ': ' + hover.competitor : '')];
       ctx.font = '12px Segoe UI, sans-serif';
       const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
       const px = Math.min(W - w - 4, hover.x * view.k + view.x + 12), py = hover.y * view.k + view.y + 12;

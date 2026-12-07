@@ -11,9 +11,14 @@
  *  4. SYNC         — синхронные рискованные действия (USB, облака, вывод) разных
  *                    сотрудников в узком окне времени.
  *  5. AFFILIATION  — совпадение данных сотрудника с данными контрагента (конфликт интересов).
- *  6. DEAL_CONC    — концентрация сделок менеджера на одном поставщике / переплата.
+ *  6. DEAL_CONC / OVERPRICE / SPLIT_PURCHASE — закупки (procurement.js).
+ *  7. NIGHT_LINK   — временной мотив: пара сотрудников переписывается преимущественно в нерабочее время.
+ * Сообщества: Louvain (community.js) по всему графу (фактические рабочие группы, раскраска графа)
+ * и по «графу риска» (группы возможного сговора).
  */
-const { cleanEmail, normalize } = require('./util');
+const { cleanEmail, normalize, SEVERITY_WEIGHT, plural } = require('./util');
+const { louvain } = require('./community');
+const { analyzeProcurement } = require('./procurement');
 
 function subjectKey(s) {
   return normalize(s).replace(/^((re|fw|fwd|отв|пер)\s*:\s*)+/g, '').trim();
@@ -51,11 +56,12 @@ function analyzeGraph(items, employees, policy, extra = {}) {
       const remp = employees.get(id) || {};
       addNode(id, { label: remp.name || id, kind: r.kind === 'internal' ? 'employee' : r.kind, department: remp.department || '', competitor: r.competitor });
       const key = [ev.user, id].sort().join('|');
-      if (!edges.has(key)) edges.set(key, { source: ev.user, target: id, count: 0, sensitive: 0, conspiracy: 0, events: [] });
+      if (!edges.has(key)) edges.set(key, { source: ev.user, target: id, count: 0, sensitive: 0, conspiracy: 0, after: 0, events: [], afterEvents: [] });
       const e = edges.get(key);
       e.count++;
       if (res.sensitive) e.sensitive++;
       if (res.analysis.categories.conspiracy || res.analysis.categories.kickback) e.conspiracy++;
+      if (res.afterHours) { e.after++; if (e.afterEvents.length < 20) e.afterEvents.push(ev.id); }
       if (e.events.length < 50) e.events.push(ev.id);
     }
   }
@@ -121,7 +127,7 @@ function analyzeGraph(items, employees, policy, extra = {}) {
     const owner = ownPersonal.get(addr);
     const users = [...c.users.keys()];
     findings.push({
-      type: 'SHARED_EXT', severity: c.kind === 'competitor' || c.sensitive ? 'high' : 'medium', users,
+      type: 'SHARED_EXT', severity: c.kind === 'competitor' || c.sensitive ? 'high' : 'medium', users, contact: addr,
       title: c.kind === 'competitor' ? 'Группа сотрудников контактирует с одним сотрудником конкурента' : 'Группа сотрудников использует общий внешний личный адрес',
       details: `Адрес: ${addr}${owner ? ' (личная почта ' + owner + ')' : ''}${c.competitor ? ' — ' + c.competitor : ''}; участники: ${users.map((u) => u + ' ×' + c.users.get(u)).join(', ')}; с конфиденциальным содержимым: ${c.sensitive}`,
       evidence: [],
@@ -150,6 +156,21 @@ function analyzeGraph(items, employees, policy, extra = {}) {
         evidence: e.events.slice(0, 10),
       });
     }
+  }
+
+  // ---------- 3b. NIGHT_LINK (временной мотив): переписка пары сотрудников преимущественно в нерабочее время ----------
+  const nightMin = th.nightLinkMin || 4;
+  for (const e of edges.values()) {
+    if (!employees.has(e.source) || !employees.has(e.target)) continue;
+    if (e.after < nightMin || e.after / e.count < 0.5) continue;
+    e.night = true;
+    findings.push({
+      type: 'NIGHT_LINK', severity: e.conspiracy || e.sensitive ? 'high' : 'medium', users: [e.source, e.target],
+      title: 'Переписка пары сотрудников в нерабочее время',
+      details: `${e.source} ↔ ${e.target}: ${plural(e.after, 'сообщение', 'сообщения', 'сообщений')} из ${e.count} — вечером, ночью или в выходные` +
+        `${e.sensitive ? `; с конфиденциальным содержимым: ${e.sensitive}` : ''}${e.conspiracy ? `; с конспиративной лексикой: ${e.conspiracy}` : ''}`,
+      evidence: e.afterEvents.slice(0, 10),
+    });
   }
 
   // ---------- 4. SYNC ----------
@@ -211,75 +232,70 @@ function analyzeGraph(items, employees, policy, extra = {}) {
     }
   }
 
-  // ---------- 6. DEAL_CONC ----------
-  const deals = extra.deals || [];
-  const byManager = new Map();
-  const itemPrices = new Map();
-  for (const d of deals) {
-    if (!byManager.has(d.manager)) byManager.set(d.manager, []);
-    byManager.get(d.manager).push(d);
-    if (d.item && d.price) {
-      if (!itemPrices.has(d.item)) itemPrices.set(d.item, []);
-      itemPrices.get(d.item).push(Number(d.price));
-    }
-  }
+  // ---------- 6. Закупки: DEAL_CONC, OVERPRICE, SPLIT_PURCHASE (procurement.js) ----------
   const affiliated = new Set(findings.filter((f) => f.type === 'AFFILIATION').map((f) => f.users[0] + '|' + f.counterparty));
-  for (const [mgr, list] of byManager) {
-    if (list.length < (th.minDeals || 5)) continue;
-    const bySup = new Map();
-    for (const d of list) bySup.set(d.supplier, (bySup.get(d.supplier) || 0) + (Number(d.amount) || 1));
-    const total = [...bySup.values()].reduce((a, b) => a + b, 0);
-    for (const [sup, sum] of bySup) {
-      const share = sum / total;
-      if (share >= (th.dealConcentration || 0.6)) {
-        const aff = affiliated.has(mgr + '|' + sup);
-        findings.push({
-          type: 'DEAL_CONC', severity: aff ? 'critical' : 'medium', users: [mgr],
-          title: aff ? 'Сделки сконцентрированы на аффилированном поставщике' : 'Концентрация сделок на одном поставщике',
-          details: `${sup}: ${(share * 100).toFixed(0)}% объёма закупок менеджера (${list.length} сделок)`, evidence: [],
-        });
-      }
-    }
-    // Переплата относительно медианы рынка (по тем же позициям)
-    const over = list.filter((d) => {
-      const arr = (itemPrices.get(d.item) || []).slice().sort((a, b) => a - b);
-      if (arr.length < 3) return false;
-      const med = arr[Math.floor(arr.length / 2)];
-      return Number(d.price) > med * 1.25;
-    });
-    if (over.length >= 2) {
-      findings.push({
-        type: 'OVERPRICE', severity: 'medium', users: [mgr], title: 'Систематическая переплата поставщикам',
-        details: `${over.length} сделок с ценой выше медианы на 25%+: ${over.slice(0, 3).map((d) => d.item + ' @ ' + d.supplier).join('; ')}`, evidence: [],
-      });
-    }
-  }
+  findings.push(...analyzeProcurement(extra.deals || [], policy, affiliated));
 
-  // ---------- Группы риска (компоненты связности подозрительных связей) ----------
-  const parent = new Map();
-  const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
-  const union = (a, b) => { if (!parent.has(a)) parent.set(a, a); if (!parent.has(b)) parent.set(b, b); parent.set(find(a), find(b)); };
-  for (const f of findings) {
-    if (f.users.length < 2 || !['RELAY', 'SHARED_EXT', 'UNUSUAL_LINK', 'SYNC'].includes(f.type)) continue;
-    for (let i = 1; i < f.users.length; i++) union(f.users[0], f.users[i]);
-  }
-  const groupsMap = new Map();
-  for (const x of parent.keys()) {
-    const r = find(x);
-    if (!groupsMap.has(r)) groupsMap.set(r, new Set());
-    groupsMap.get(r).add(x);
-  }
-  const groups = [...groupsMap.values()].filter((s) => s.size >= 2).map((s, i) => {
-    const members = [...s];
-    const related = findings.filter((f) => f.users.some((u) => s.has(u)) && f.users.length >= 2);
-    return { id: 'G' + (i + 1), members, findings: related.length, types: [...new Set(related.map((f) => f.type))] };
+  // ---------- Сообщества фактического общения (Louvain по всему графу) ----------
+  const commAll = louvain([...nodes.keys()], [...edges.values()].map((e) => [e.source, e.target, e.count]));
+  for (const n of nodes.values()) n.community = commAll.community.get(n.id);
+  const communities = commAll.communities.map((ids, i) => {
+    const depts = {};
+    let emp = 0;
+    for (const id of ids) {
+      const e = employees.get(id);
+      if (!e) continue;
+      emp++;
+      const dp = e.department || '—';
+      depts[dp] = (depts[dp] || 0) + 1;
+    }
+    const top = Object.entries(depts).sort((x, y) => y[1] - x[1]);
+    return { id: i, size: ids.length, employees: emp, external: ids.length - emp, departments: depts,
+      label: top.length ? top[0][0] + (top.length > 1 ? ' +' + (top.length - 1) : '') : 'внешние контакты' };
   });
+
+  // ---------- Группы риска: Louvain по «графу риска» ----------
+  // Вершины — сотрудники и внешние контакты; рёбра — находки о взаимодействии (вес = тяжесть)
+  // и переписка с конспиративной лексикой / конфиденциальным содержимым.
+  const GROUP_TYPES = ['RELAY', 'SHARED_EXT', 'UNUSUAL_LINK', 'SYNC', 'NIGHT_LINK'];
+  const riskEdges = [];
+  const riskNodes = new Set();
+  const addRisk = (a, b, w) => { if (!a || !b || a === b) return; riskNodes.add(a); riskNodes.add(b); riskEdges.push([a, b, w]); };
+  for (const f of findings) {
+    if (!GROUP_TYPES.includes(f.type)) continue;
+    const w = SEVERITY_WEIGHT[f.severity] || 1;
+    if (f.type === 'SHARED_EXT' && f.contact) { for (const u of f.users) addRisk(u, 'ext:' + f.contact, w); continue; }
+    for (let i = 0; i < f.users.length; i++) for (let j = i + 1; j < f.users.length; j++) addRisk(f.users[i], f.users[j], w);
+  }
+  for (const e of edges.values()) {
+    if (!riskNodes.has(e.source) && !riskNodes.has(e.target)) continue;
+    if (!employees.has(e.source) || !employees.has(e.target)) continue;
+    const w = e.conspiracy * 2 + Math.min(e.sensitive, 5) * 0.5;
+    if (w > 0) addRisk(e.source, e.target, w);
+  }
+  const commRisk = louvain([...riskNodes], riskEdges);
+  const groups = [];
+  for (const ids of commRisk.communities) {
+    const members = ids.filter((x) => !x.startsWith('ext:'));
+    if (members.length < 2) continue;
+    const set = new Set(members);
+    const related = findings.filter((f) => f.users.length >= 2 && GROUP_TYPES.includes(f.type) && f.users.filter((u) => set.has(u)).length >= 2);
+    if (!related.length) continue;
+    const weight = related.reduce((a, f) => a + (SEVERITY_WEIGHT[f.severity] || 1), 0);
+    const departments = [...new Set(members.map((m) => (employees.get(m) || {}).department).filter(Boolean))];
+    groups.push({ id: '', members, external: ids.filter((x) => x.startsWith('ext:')).map((x) => x.slice(4)), departments,
+      findings: related.length, types: [...new Set(related.map((f) => f.type))], weight });
+  }
+  groups.sort((a, b) => b.weight - a.weight || a.members[0].localeCompare(b.members[0]));
+  groups.forEach((g, i) => { g.id = 'G' + (i + 1); });
 
   return {
     nodes: [...nodes.values()],
-    edges: [...edges.values()].map((e) => ({ ...e, events: undefined, eventIds: e.events })),
+    edges: [...edges.values()].map((e) => ({ ...e, events: undefined, afterEvents: undefined, eventIds: e.events })),
     findings,
     groups,
+    communities,
+    modularity: commAll.modularity,
   };
 }
 

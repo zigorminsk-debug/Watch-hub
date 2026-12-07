@@ -13,14 +13,14 @@ const { fnv1a, cleanEmail, domainOf, SEVERITY_WEIGHT } = require('./util');
  * Версия логики поканального анализа. УВЕЛИЧЬТЕ при любом изменении rules.js, content.js,
  * fingerprint.js, dbprint.js или resolveUser — иначе сохранённый в БД кеш анализа даст старые результаты.
  */
-const ANALYZER_VERSION = 3;
+const ANALYZER_VERSION = 4;
 
 const RISK_GROUPS = {
   leak:       { name: 'Потенциальный источник утечки', rules: ['HONEYTOKEN', 'FINGERPRINT', 'DB_LEAK', 'SECRET_TO_PERSONAL', 'MASS_PII', 'USB_COPY', 'CLOUD_UPLOAD', 'PRINT_SECRET', 'ENCRYPTED_ARCHIVE'] },
   job:        { name: 'Ищет работу / готовится уйти', rules: ['JOB_SITE', 'JOB_SEARCH_MAIL'] },
   competitor: { name: 'Связь с конкурентом', rules: ['COMPETITOR_CONTACT', 'COMPETITOR_INBOUND', 'COMPETITOR_WEB', 'COMPETITOR_MENTION', 'SIDE_BUSINESS_LEXICON'] },
-  collusion:  { name: 'Возможный сговор', rules: ['RELAY', 'SHARED_EXT', 'UNUSUAL_LINK', 'SYNC', 'CONSPIRACY_LEXICON'] },
-  corruption: { name: 'Откаты / конфликт интересов', rules: ['KICKBACK_LEXICON', 'AFFILIATION', 'DEAL_CONC', 'OVERPRICE'] },
+  collusion:  { name: 'Возможный сговор', rules: ['RELAY', 'SHARED_EXT', 'UNUSUAL_LINK', 'SYNC', 'NIGHT_LINK', 'CONSPIRACY_LEXICON'] },
+  corruption: { name: 'Откаты / конфликт интересов', rules: ['KICKBACK_LEXICON', 'AFFILIATION', 'DEAL_CONC', 'OVERPRICE', 'SPLIT_PURCHASE'] },
   disloyal:   { name: 'Нелояльность', rules: ['DISLOYALTY'] },
   anomaly:    { name: 'Аномальное поведение', rules: ['ANOMALY'] },
 };
@@ -245,7 +245,7 @@ function run(data, options = {}) {
 
   incidents.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
   return { incidents, findings: graph.findings, groups: graph.groups, anomalies: behavior.anomalies,
-    risks, graph: { nodes: graph.nodes, edges: graph.edges }, stats, items };
+    risks, graph: { nodes: graph.nodes, edges: graph.edges, communities: graph.communities, modularity: graph.modularity }, stats, items };
 }
 
 function aggregateFactors(factors) {

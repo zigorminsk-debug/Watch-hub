@@ -21,7 +21,8 @@ gh run list --limit 5                   # состояние CI
 
 ## 3. Правила работы
 
-1. **Ядро (`src/core`) — без внешних зависимостей и нативных модулей.** Это гарантирует сборку на любом раннере и тестируемость `node --test`. Если зависимость действительно нужна — только чистый JS, добавить в `dependencies`, описать в WORKLOG.
+1. **Ядро (`src/core`) — без нативных модулей и почти без зависимостей.** Это гарантирует сборку на любом раннере и тестируемость `node --test`. Если зависимость действительно нужна — только чистый JS/WebAssembly, добавить в `dependencies` с точной версией, подключать лениво с деградацией, описать в WORKLOG.
+   Единственное исключение на сейчас — **OCR** (`tesseract.js` + `@tesseract.js-data/rus|eng`, v0.5.0); `src/core/ocr.js` работает и без них (`available() === false`).
 2. **GUI — vanilla JS без сборщика.** Новые экраны: `index.html` (пункт меню) + `views.<name>` в `app.js` + `TITLES`.
 3. **Любой новый метод API** добавляется в `src/core/api.js` — он автоматически доступен и в Electron (IPC), и в браузерном режиме.
 4. **Каждое новое правило/паттерн**: код → тест в `test/core.test.js` → описание в `docs/DETECTION_MECHANISMS.md` → (если нужно) отражение в демо-сценарии `src/core/demo.js`.
@@ -58,7 +59,14 @@ gh run list --limit 5                   # состояние CI
 * **Версию меняйте только** `npm version 0.X.0 --no-git-tag-version` — не `sed`: в v0.2–0.3 `sed` по `package-lock.json`
   ошибочно изменил версию зависимости `chromium-pickle-js` (исправлено в v0.4.0).
 * Меняете логику правил (`rules.js`, `content.js`, `fingerprint.js`, `dbprint.js`, `resolveUser`) — увеличьте `ANALYZER_VERSION` в `engine.js`.
-* Тест, поднимающий сервер (IMAP/LDAP), должен закрывать его в `t.after(...)`, иначе при падении `npm test` зависает.
+* Тест, поднимающий сервер (IMAP/LDAP), должен закрывать его в `t.after(...)`, иначе при падении `npm test` зависает. То же для `OcrService` (воркер) — `t.after(() => svc.close())`.
+* **OCR в упакованном приложении**: worker_threads не умеет читать из `app.asar`, поэтому `tesseract.js`, `tesseract.js-core`, модели и
+  зависимости воркера (`regenerator-runtime`, `is-url`, `wasm-feature-detect`, `bmp-js`) перечислены в `build.asarUnpack`, а `ocr.js`
+  подменяет путь воркера на `app.asar.unpacked`. Добавляете зависимость воркеру — добавьте её в `asarUnpack`. Лишние варианты wasm
+  (не-LSTM, `*.wasm.js`) и модели `4.0.0` исключены в `build.files` (−45 МБ). Модели при первом запуске копируются в `<данные>\tessdata`.
+  Проверка — строка `ocr=[ok …ms conf=… eml=1/1]` в аннотации смоук-теста CI.
+* **API-методы `importFiles`, `addFingerprint`, `extractText` асинхронные** (v0.5.0, из-за OCR) — в тестах `await`.
+* **Новые демо-данные — только в конце `generateDemo()` и без ГПСЧ** (иначе сдвинутся все случайные события, см. WORKLOG v0.2.0).
 
 ## 6. Карта кода
 
@@ -66,8 +74,10 @@ gh run list --limit 5                   # состояние CI
 |---|---|
 | Словари, домены, конкуренты, пороги по умолчанию | `src/core/defaults.js` |
 | Правила по событию (DLP) | `src/core/rules.js` |
-| Поведенческие метрики | `src/core/behavior.js` |
-| Сговоры, аффилированность, закупки | `src/core/graph.js` |
+| Поведенческие метрики, сезонность, тренд, доступ вне роли | `src/core/behavior.js` |
+| Сговоры, аффилированность, сообщества и группы риска | `src/core/graph.js`, `src/core/community.js` (Louvain) |
+| Закупки: концентрация, переплата, дробление под порог | `src/core/procurement.js` |
+| OCR изображений и PDF-сканов | `src/core/ocr.js`, `src/core/pdf.js` → `extractPdfImages`, `api.js` → `runOcr`/`ocrTest`/`saveOcrSettings` |
 | Скоринг и группы риска | `src/core/engine.js` |
 | Импорт форматов | `src/core/importers.js`, `src/core/extract.js`, `src/core/pdf.js`, `src/core/weblogs.js` |
 | Отпечатки выгрузок БД (DB_LEAK) | `src/core/dbprint.js` |
@@ -78,7 +88,7 @@ gh run list --limit 5                   # состояние CI
 | 1С: XLSX, словари колонок, CommerceML | `src/core/onec.js` |
 | Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |

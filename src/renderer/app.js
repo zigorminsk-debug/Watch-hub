@@ -11,6 +11,7 @@
   const view = $('#view');
   const SEV_RU = { low: 'Низкий', medium: 'Средний', high: 'Высокий', critical: 'Критический', none: 'Нет' };
   const STATUS_RU = { new: 'Новый', in_review: 'На проверке', confirmed: 'Подтверждён', false_positive: 'Ложное срабатывание' };
+  const FINDING_TYPES = { RELAY: 'Ретрансляция', SHARED_EXT: 'Общий внешний контакт', UNUSUAL_LINK: 'Нетипичная связь', NIGHT_LINK: 'Ночная переписка', SYNC: 'Синхронные действия', AFFILIATION: 'Аффилированность', DEAL_CONC: 'Концентрация сделок', OVERPRICE: 'Переплата', SPLIT_PURCHASE: 'Дробление закупки' };
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
@@ -99,7 +100,7 @@
           <div class="legend"><span><i style="background:#64748b"></i>низкий</span><span><i style="background:#f59e0b"></i>средний</span><span><i style="background:#ef4444"></i>высокий</span><span><i style="background:#b91c1c"></i>критический</span></div></div>
         <div class="card"><h3>Распределение риска</h3>${Charts.hbars(d.riskDistribution.map((x) => ({ label: SEV_RU[x.level], value: x.count, color: { critical: '#b91c1c', high: '#ef4444', medium: '#f59e0b', low: '#3b82f6', none: '#10b981' }[x.level] })))}
           <h3 style="margin-top:16px">Группы возможного сговора</h3>
-          ${d.groups.length ? d.groups.map((g) => `<div class="list-item"><b>${g.id}</b>: ${g.members.map((m) => `<a data-emp="${esc(m)}">${esc(m)}</a>`).join(', ')}<div class="small muted">${g.findings} сигналов: ${g.types.join(', ')}</div></div>`).join('') : '<div class="muted small">Не выявлено</div>'}
+          ${d.groups.length ? d.groups.map((g) => `<div class="list-item"><b>${g.id}</b>: ${g.members.map((m) => `<a data-emp="${esc(m)}">${esc(m)}</a>`).join(', ')}<div class="small muted">${g.findings} сигналов: ${g.types.map((t) => FINDING_TYPES[t] || t).join(', ')}${(g.external || []).length ? ' • внешние: ' + g.external.map(esc).join(', ') : ''}</div></div>`).join('') : '<div class="muted small">Не выявлено</div>'}
         </div>
       </div>
       <div class="grid g2" style="margin-top:16px">
@@ -177,7 +178,7 @@
     const r = await call('getIncident', { id });
     const i = r.incident, ev = r.event || {}, a = r.analysis || {};
     const terms = Object.values((a.analysis || {}).categories || {}).flatMap((c) => c.hits);
-    const body = [ev.subject ? 'Тема: ' + ev.subject : '', ev.text || '', ...(ev.attachments || []).map((x) => `\n— Вложение «${x.name}»${x.size ? ' (' + Math.round(x.size / 1024) + ' КБ)' : ''}${x.encrypted ? ' [ЗАШИФРОВАНО]' : ''}\n${(x.text || '').slice(0, 3000)}`)].filter(Boolean).join('\n');
+    const body = [ev.subject ? 'Тема: ' + ev.subject : '', ev.text || '', ...(ev.attachments || []).map((x) => `\n— Вложение «${x.name}»${x.size ? ' (' + Math.round(x.size / 1024) + ' КБ)' : ''}${x.encrypted ? ' [ЗАШИФРОВАНО]' : ''}${x.ocr ? ` [текст распознан OCR, уверенность ${x.ocrConfidence || 0}%]` : ''}\n${(x.text || '').slice(0, 3000)}`)].filter(Boolean).join('\n');
     openDrawer(`
       <h2>${esc(i.title)} ${sev(i.severity)}</h2>
       <div class="kv">
@@ -261,15 +262,20 @@
     if (!st.counts.events) return emptyState();
     const onlySusp = views.graph.onlySusp !== false;
     const g = await call('getGraph', { onlySuspicious: onlySusp, minCount: onlySusp ? 1 : 2 });
+    const colorBy = views.graph.colorBy || 'risk';
+    const commLegend = colorBy === 'community' ? `<div class="legend">${g.communities.slice(0, 12).map((c) => `<span><i style="background:${['#3b82f6', '#10b981', '#a855f7', '#f59e0b', '#ec4899', '#14b8a6', '#eab308', '#6366f1', '#84cc16', '#f97316', '#06b6d4', '#d946ef'][c.id % 12]}"></i>${c.id + 1}. ${esc(c.label)} (${c.employees} сотр.${c.external ? ', ' + c.external + ' внеш.' : ''})</span>`).join('')}
+      <span class="muted">Модулярность Q = ${g.modularity} (Louvain по всему графу; сообщества — фактические рабочие группы, вне зависимости от оргструктуры)</span></div>` : '';
     view.innerHTML = `<div class="toolbar"><label style="margin:0;display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="gs" ${onlySusp ? 'checked' : ''}> только значимые связи</label>
+      <label style="margin:0 0 0 16px;display:flex;gap:6px;align-items:center;color:var(--text)">цвет: <select id="gColor"><option value="risk" ${colorBy === 'risk' ? 'selected' : ''}>уровень риска</option><option value="community" ${colorBy === 'community' ? 'selected' : ''}>сообщества (Louvain)</option></select></label>
       <span class="spacer"></span><span class="muted small">Узлов: ${g.nodes.length}, связей: ${g.edges.length}. Колесо — масштаб, перетаскивание — перемещение, клик по сотруднику — досье.</span></div>
       <canvas id="graphCanvas"></canvas>
       <div class="legend"><span><i style="background:#b91c1c"></i>сотрудник, риск ≥75</span><span><i style="background:#ef4444"></i>≥50</span><span><i style="background:#f59e0b"></i>≥25</span><span><i style="background:#3b82f6"></i>сотрудник</span>
       <span><i style="background:#e11d48;border-radius:0"></i>конкурент</span><span><i style="background:#f59e0b;border-radius:0"></i>личная почта</span><span><i style="background:#10b981;border-radius:0"></i>контрагент</span>
-      <span>— красная линия: ретрансляция / нетипичная связь / конспирация (пунктир — цепочка пересылки)</span><span>— оранжевая: конфиденциальное содержимое</span></div>`;
+      <span>— красная линия: ретрансляция / нетипичная связь / конспирация (пунктир — цепочка пересылки)</span><span>— фиолетовая: переписка в нерабочее время</span><span>— оранжевая: конфиденциальное содержимое</span></div>${commLegend}`;
     $('#gs').addEventListener('change', (e) => { views.graph.onlySusp = e.target.checked; go('graph'); });
+    $('#gColor').addEventListener('change', (e) => { views.graph.colorBy = e.target.value; go('graph'); });
     if (!g.nodes.length) { $('#graphCanvas').outerHTML = '<div class="empty">Нет связей для отображения</div>'; return; }
-    graphInstance = GraphView($('#graphCanvas'), g, { onNodeClick: (n) => { if (n.kind === 'employee') showEmployee(n.id); } });
+    graphInstance = GraphView($('#graphCanvas'), g, { colorBy, onNodeClick: (n) => { if (n.kind === 'employee') showEmployee(n.id); } });
   };
 
   // =====================================================================
@@ -277,10 +283,11 @@
     const st = await call('getState');
     if (!st.counts.events) return emptyState();
     const r = await call('listFindings');
-    const TYPES = { RELAY: 'Ретрансляция', SHARED_EXT: 'Общий внешний контакт', UNUSUAL_LINK: 'Нетипичная связь', SYNC: 'Синхронные действия', AFFILIATION: 'Аффилированность', DEAL_CONC: 'Концентрация сделок', OVERPRICE: 'Переплата' };
+    const TYPES = FINDING_TYPES;
     view.innerHTML = `
-      <div class="card"><h3>Группы риска (связанные участники)</h3>
-        ${r.groups.length ? r.groups.map((g) => `<div class="list-item"><b>${g.id}</b> — ${g.members.map((m) => `<a data-emp="${esc(m)}">${esc(m)}</a>`).join(', ')} <span class="muted small">(${g.findings} сигналов: ${g.types.map((t) => TYPES[t] || t).join(', ')})</span></div>`).join('') : '<div class="muted small">Групп не выявлено</div>'}</div>
+      <div class="card"><h3>Группы риска (сообщества графа риска, Louvain)</h3>
+        ${r.groups.length ? r.groups.map((g) => `<div class="list-item"><b>${g.id}</b> — ${g.members.map((m) => `<a data-emp="${esc(m)}">${esc(m)}</a>`).join(', ')}${(g.external || []).length ? ` <span class="small">+ внешние: ${g.external.map(esc).join(', ')}</span>` : ''}
+          <div class="muted small">${g.findings} сигналов: ${g.types.map((t) => TYPES[t] || t).join(', ')}${(g.departments || []).length ? ' • отделы: ' + g.departments.map(esc).join(', ') : ''}${g.weight ? ' • вес ' + g.weight : ''}</div></div>`).join('') : '<div class="muted small">Групп не выявлено</div>'}</div>
       <div class="card" style="margin-top:16px;padding:0"><table>
         <tr><th>Тип</th><th>Уровень</th><th>Описание</th><th>Участники</th><th>Статус</th><th></th></tr>
         ${r.findings.map((f) => `<tr><td><span class="chip">${TYPES[f.type] || f.type}</span></td><td>${sev(f.severity)}</td><td><b>${esc(f.title)}</b><div class="small muted">${esc(f.details)}</div></td>
@@ -292,8 +299,11 @@
         <b>Общий внешний контакт</b> — несколько сотрудников пишут на один личный ящик или одному сотруднику конкурента.<br>
         <b>Нетипичная связь</b> — интенсивная переписка между отделами, которые обычно не взаимодействуют, с конфиденциальным содержимым или конспиративной лексикой.<br>
         <b>Синхронные действия</b> — USB/облака/вывод данных разными сотрудниками в одном окне времени, особенно ночью.<br>
+        <b>Ночная переписка</b> — временной мотив: пара сотрудников общается преимущественно вечером, ночью или в выходные.<br>
         <b>Аффилированность</b> — совпадение телефона, e-mail, счёта, адреса или фамилии сотрудника/родственников с данными контрагента.<br>
-        <b>Концентрация сделок / переплата</b> — признаки откатов в закупках.</div></div>`;
+        <b>Концентрация сделок / переплата</b> — признаки откатов в закупках.<br>
+        <b>Дробление закупки</b> — несколько закупок у одного поставщика в коротком окне, каждая ниже порога тендера (и близко к нему), а в сумме — выше. Порог и окно — в «Политиках».<br>
+        <b>Группы риска</b> — сообщества (алгоритм Louvain) в «графе риска»: сотрудники и внешние контакты, связанные находками; крупная компонента делится на плотные подгруппы.</div></div>`;
     bindCommon();
     $$('[data-fid]').forEach((b) => b.addEventListener('click', () => {
       const f = r.findings.find((x) => x.id === b.dataset.fid);
@@ -310,9 +320,11 @@
     const r = await call('listFindings');
     const list = r.anomalies.slice().sort((a, b) => b.z - a.z);
     view.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="small muted">Для каждого сотрудника строится индивидуальная норма по 9 метрикам (внешние сообщения, объём вывода, USB, печать, облака, обращения к файлам, нерабочее время и др.).
-      Аномалия — отклонение выше порога z-score от собственной нормы (<b>всплеск</b>) или от коллег по отделу (<b>peer group</b>). Порог настраивается в «Политиках».</div></div>
+      Аномалия — отклонение выше порога z-score от собственной нормы (<b>всплеск</b>; будни сравниваются с буднями, выходные — с выходными) или от коллег по отделу (<b>выше коллег</b>).
+      <b>Тренд</b> — устойчивый рост метрики за последние дни (по умолчанию 14) относительно предыдущего периода, без учёта единичного пика; для сотрудников на отработке — высокий уровень.
+      <b>Вне роли</b> — сотрудник единственный из своего отдела обращается к сетевой папке другого отдела. Пороги настраиваются в «Политиках».</div></div>
       <div class="card" style="padding:0"><table><tr><th>Сотрудник</th><th>Тип</th><th>День</th><th>Метрика</th><th>Значение</th><th>Норма</th><th>z</th><th>Уровень</th></tr>
-      ${list.map((a) => `<tr class="click" data-emp="${esc(a.user)}"><td>${esc(a.user)}</td><td>${a.type === 'spike' ? 'всплеск' : 'выше коллег'}</td><td>${a.day || 'период'}</td><td>${esc(a.metricName)}</td><td><b>${a.value}</b></td><td>${a.baseline}</td><td>${a.z}</td><td>${sev(a.severity)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Аномалий не выявлено</td></tr>'}</table></div>`;
+      ${list.map((a) => `<tr class="click" data-emp="${esc(a.user)}" title="${esc(a.title)}"><td>${esc(a.user)}</td><td>${({ spike: 'всплеск', peer: 'выше коллег', trend: 'тренд', role: 'вне роли' })[a.type] || a.type}${a.weekend ? ' <span class="chip">выходной</span>' : ''}</td><td>${a.day || 'период'}</td><td>${esc(a.metricName)}</td><td><b>${a.value}</b></td><td>${a.baseline}</td><td>${a.z}</td><td>${sev(a.severity)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Аномалий не выявлено</td></tr>'}</table></div>`;
     bindCommon();
   };
 
@@ -325,7 +337,7 @@
         <div class="card"><h3>1. Создать помеченные копии документа</h3>
           <div class="small muted">Каждый получатель получает текст с уникальной невидимой меткой. Если текст «всплывёт» у конкурента или в сети — вставьте его справа, и система покажет, чья копия утекла.</div>
           <label>Название документа</label><input id="wName" style="width:100%" placeholder="Например: Прайс для дилеров Q1">
-          <label>Текст документа <a id="wLoad" class="small">(загрузить из файла txt/docx/pdf)</a><input type="file" id="wFile" accept=".txt,.docx,.odt,.html,.md,.pdf" hidden></label>
+          <label>Текст документа <a id="wLoad" class="small">(загрузить из файла txt/docx/pdf или скана png/jpg)</a><input type="file" id="wFile" accept=".txt,.docx,.odt,.html,.md,.pdf,.png,.jpg,.jpeg,.bmp,.webp" hidden></label>
           <textarea id="wText" rows="8" placeholder="Вставьте текст конфиденциального документа…"></textarea>
           <label>Методы</label>
           <label style="color:var(--text);display:inline-flex;gap:6px;margin-right:16px"><input type="checkbox" id="mZw" checked> невидимые символы</label>
@@ -357,6 +369,8 @@
       const [f] = await API.readFiles(e.target.files);
       if (!f) return;
       const r = await call('extractText', f);
+      if (!r.supported) toast('Не удалось извлечь текст' + (r.error ? ': ' + r.error : ''), true);
+      else if (r.ocr) toast(`Текст распознан с изображения (OCR, уверенность ${r.ocrConfidence}%) — проверьте его`);
       $('#wText').value = r.text || '';
       if (!$('#wName').value) $('#wName').value = f.name.replace(/\.[^.]+$/, '');
     };
@@ -403,7 +417,7 @@
           <div class="row"><div><label>Сайты поиска работы</label><textarea id="pJobs" rows="5">${lines(p.jobSites)}</textarea></div>
           <div><label>Веб-мессенджеры</label><textarea id="pMsg" rows="5">${lines(p.messengerWeb)}</textarea></div></div>
           <h3 style="margin-top:16px">Пороги</h3>
-          <div class="grid g3">${Object.entries(p.thresholds).map(([k, v]) => `<div><label title="${k}">${({ massObjects: 'Массовая выгрузка, объектов', usbFilesHigh: 'USB: файлов (высокий)', bytesHigh: 'Объём (высокий), байт', fingerprintMatch: 'Совпадение с эталоном (0–1)', zScore: 'Порог аномалии z', minBaselineDays: 'Мин. дней для нормы', relayWindowHours: 'Окно ретрансляции, ч', syncWindowMinutes: 'Окно синхронности, мин', dealConcentration: 'Концентрация сделок (0–1)', minDeals: 'Мин. сделок для анализа', dbMatchRows: 'Записей БД в событии для DB_LEAK' })[k] || k}</label><input class="pTh" data-k="${k}" type="number" step="any" value="${v}" style="width:100%"></div>`).join('')}</div>
+          <div class="grid g3">${Object.entries(p.thresholds).map(([k, v]) => `<div><label title="${k}">${({ massObjects: 'Массовая выгрузка, объектов', usbFilesHigh: 'USB: файлов (высокий)', bytesHigh: 'Объём (высокий), байт', fingerprintMatch: 'Совпадение с эталоном (0–1)', zScore: 'Порог аномалии z', minBaselineDays: 'Мин. дней для нормы', relayWindowHours: 'Окно ретрансляции, ч', syncWindowMinutes: 'Окно синхронности, мин', dealConcentration: 'Концентрация сделок (0–1)', minDeals: 'Мин. сделок для анализа', dbMatchRows: 'Записей БД в событии для DB_LEAK', tenderThreshold: 'Порог тендера (сумма закупки)', splitWindowDays: 'Окно дробления закупки, дн.', splitMinShare: 'Часть закупки — от доли порога (0–1)', trendDays: 'Окно тренда UEBA, дн.', trendRatio: 'Рост для тренда, раз', roleMinOwners: 'Сотрудников отдела-владельца ресурса', communityMinSize: 'Мин. размер сообщества', nightLinkMin: 'Ночная переписка пары, сообщений' })[k] || k}</label><input class="pTh" data-k="${k}" type="number" step="any" value="${v}" style="width:100%"></div>`).join('')}</div>
         </div>
       </div>
       <div class="card" style="margin-top:16px"><h3>Словари (лингвистический анализ) <button class="btn sm" id="pAddDict">+ словарь</button></h3>
@@ -412,7 +426,7 @@
       <div class="grid g2" style="margin-top:16px">
         <div class="card"><h3>Эталонные документы (цифровые отпечатки)</h3>
           <div class="small muted">Загрузите конфиденциальные документы (txt, pdf, docx, xlsx, pptx, odt, html). Хранится только набор хешей, не сам текст.</div>
-          <p><input type="file" id="fpFile" multiple accept=".txt,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.html,.htm,.md,.csv"></p>
+          <p><input type="file" id="fpFile" multiple accept=".txt,.pdf,.docx,.xlsx,.pptx,.odt,.ods,.html,.htm,.md,.csv,.png,.jpg,.jpeg,.bmp,.webp"></p>
           <table>${fps.map((f) => `<tr><td>${esc(f.name)}<div class="small muted">${esc(f.category)} • ${f.words} слов • ${f.shingles} шинглов</div></td><td style="width:90px"><button class="btn sm danger" data-delfp="${f.id}">Удалить</button></td></tr>`).join('') || '<tr><td class="muted">Нет эталонов</td></tr>'}</table></div>
         <div class="card"><h3>Проверка текста политиками</h3>
           <textarea id="tText" rows="7" placeholder="Вставьте текст письма/документа для проверки…"></textarea>
@@ -488,7 +502,7 @@
     view.innerHTML = `
       <div class="grid g2">
         <div class="card"><h3>Импорт данных</h3>
-          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки), .eml (письма),<br>.log (журналы прокси: Squid, W3C/IIS/TMG, Apache/nginx combined),<br>выгрузки 1С: .xlsx / .csv (сотрудники, контрагенты, поступления) и CommerceML .xml</span>
+          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки), .eml (письма; вложения-сканы и снимки экрана распознаются OCR),<br>.log (журналы прокси: Squid, W3C/IIS/TMG, Apache/nginx combined),<br>выгрузки 1С: .xlsx / .csv (сотрудники, контрагенты, поступления) и CommerceML .xml</span>
           <input type="file" id="impFile" multiple hidden accept=".json,.ndjson,.jsonl,.csv,.tsv,.eml,.log,.txt,.w3c,.xlsx,.xml"></div>
           <div id="impOut" class="small" style="margin-top:10px"></div>
           <h3 style="margin-top:16px">Шаблоны CSV</h3>
@@ -519,7 +533,7 @@
     bindCommon();
     const doImport = async (fileList) => {
       const files = await API.readFiles(fileList);
-      $('#impOut').textContent = 'Импорт…';
+      $('#impOut').textContent = 'Импорт… (изображения и сканы во вложениях распознаются OCR — это может занять до нескольких секунд на страницу)';
       const r = await call('importFiles', { files });
       $('#impOut').innerHTML = `Добавлено событий: <b>${r.added}</b> (дубликатов: ${r.duplicates}); сотрудников: ${r.employees}; контрагентов: ${r.counterparties}; сделок: ${r.deals}` + ((r.stats || []).length ? `<div class="muted">${r.stats.map(esc).join('<br>')}</div>` : '') + (r.errors.length ? `<div style="color:#f87171">${r.errors.map(esc).join('<br>')}</div>` : '');
       toast('Импорт завершён');
@@ -550,6 +564,7 @@
     const lr = m.lastResult;
     const dc = c.directory;
     const dlr = dc.lastResult;
+    const o = c.ocr || {};
     view.innerHTML = `
       <div class="grid g2" style="margin-bottom:16px">
         <div class="card"><h3>Справочник сотрудников: Active Directory / LDAP</h3>
@@ -602,11 +617,43 @@
             <div>Результат</div><div>${lr ? (lr.error ? `<span style="color:#f87171">${esc(lr.error)}</span>` : `получено ${lr.fetched}, новых ${lr.added}${lr.remaining ? `, осталось ${lr.remaining}` : ''}${lr.errors ? `, ошибок разбора ${lr.errors}` : ''}`) : '—'}</div>
             <div>Хранение пароля</div><div>${c.secretsMode === 'dpapi' ? 'Windows DPAPI (зашифрован для текущей учётной записи)' : '<span class="chip warn">обфускация — браузерный режим</span>'}</div></div>
           <h3 style="margin-top:16px">Как это работает</h3>
-          <div class="small muted">Каждое письмо разбирается тем же модулем, что и импорт .eml: тема, тело, вложения (docx/xlsx/pdf…), получатели. Направление определяется автоматически: письмо от сотрудника — <b>исходящее</b>; письмо извне сотруднику — <b>входящее</b> (правила COMPETITOR_INBOUND, JOB_SEARCH_MAIL; во внешние каналы такие письма не засчитываются). Повторная загрузка одного письма исключена по Message-ID.<br><br>
+          <div class="small muted">Каждое письмо разбирается тем же модулем, что и импорт .eml: тема, тело, вложения (docx/xlsx/pdf…, изображения и сканы — через OCR), получатели. Направление определяется автоматически: письмо от сотрудника — <b>исходящее</b>; письмо извне сотруднику — <b>входящее</b> (правила COMPETITOR_INBOUND, JOB_SEARCH_MAIL; во внешние каналы такие письма не засчитываются). Повторная загрузка одного письма исключена по Message-ID.<br><br>
           <b>Журналы прокси</b> (Squid, W3C/IIS/TMG, Apache/nginx) и CSV-выгрузки DLP/NGFW импортируются на вкладке <a data-go="data">Данные</a>. Анонимные записи прокси привязываются к сотрудникам по полям <code>ips</code>/<code>hosts</code> справочника.</div>
         </div>
+      </div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card"><h3>Распознавание текста (OCR): снимки экрана и сканы</h3>
+          <div class="small muted">Вложения-изображения (PNG, JPEG, BMP, WebP) и PDF без текстового слоя (сканы) распознаются при импорте .eml и синхронизации IMAP, при добавлении эталонов и в «Ловушках». Движок tesseract.js работает локально (WebAssembly), интернет не нужен; данные никуда не передаются.</div>
+          <div class="kv" style="margin-top:8px"><div>Движок</div><div>${o.available ? `<span style="color:#34d399">готов</span> — ${esc(o.engine)}${o.loaded ? ' <span class="muted small">(загружен в память)</span>' : ''}` : '<span style="color:#f87171">недоступен</span>'}</div></div>
+          <label style="color:var(--text);display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="oOn" ${o.enabled ? 'checked' : ''}> распознавать изображения и сканы</label>
+          <div class="row"><div><label>Языки (через +)</label><input id="oLangs" style="width:100%" value="${esc(o.langs)}"></div>
+            <div><label>Изображений за импорт</label><input id="oMax" type="number" style="width:100%" value="${o.maxImagesPerImport}"></div></div>
+          <div class="row"><div><label>Страниц из одного PDF</label><input id="oPages" type="number" style="width:100%" value="${o.maxPdfPages}"></div>
+            <div><label>Мин. размер файла, КБ</label><input id="oMin" type="number" step="any" style="width:100%" value="${Math.round((o.minBytes || 0) / 102.4) / 10}"></div>
+            <div><label>Тайм-аут, с</label><input id="oTime" type="number" style="width:100%" value="${o.timeoutSec}"></div></div>
+          <p><button class="btn primary" id="oSave">Сохранить</button> <button class="btn" id="oTest">Проверить на образце</button> <a id="oPick" class="small">или на своём файле…</a><input type="file" id="oFile" hidden accept=".png,.jpg,.jpeg,.bmp,.webp,.pbm,.pdf"></p>
+          <div class="small muted">Последний результат: ${o.lastResult ? `${fmtTs(o.lastResult.at)} (${esc(o.lastResult.source || '')}) — кандидатов ${o.lastResult.candidates}, распознано ${o.lastResult.recognized}, страниц ${o.lastResult.images}, ${(o.lastResult.ms / 1000).toFixed(1)} с${o.lastResult.failed ? `, <span style="color:#f87171">ошибок ${o.lastResult.failed}</span>` : ''}` : '—'}</div>
+        </div>
+        <div class="card"><h3>Результат проверки OCR</h3><div id="oOut" class="small muted">Нажмите «Проверить на образце» — будет распознан встроенный скан <code>samples/scan-sebestoimost.png</code> и показаны найденные категории (например, «Коммерческая тайна»).<br><br>
+          Ограничения: распознаются JPEG- и Flate-изображения внутри PDF; сканы в форматах CCITT G4 и JBIG2 (чёрно-белые, от некоторых МФУ) пока пропускаются — сохраняйте сканы в цвете/оттенках серого или в PNG/JPEG. Логотипы и мелкие картинки (меньше заданного размера) не распознаются.</div></div>
       </div>`;
     bindCommon();
+    const oform = () => ({ enabled: $('#oOn').checked, langs: $('#oLangs').value, maxImagesPerImport: $('#oMax').value, maxPdfPages: $('#oPages').value, minKb: $('#oMin').value, timeoutSec: $('#oTime').value });
+    $('#oSave').onclick = async () => { await call('saveOcrSettings', { settings: oform() }); toast('Настройки OCR сохранены'); go('connectors'); };
+    const ocrRun = async (arg) => {
+      $('#oOut').textContent = 'Распознавание… (первый запуск загружает модели, 1–3 с)';
+      try {
+        const r = await API.call('ocrTest', arg);
+        $('#oOut').innerHTML = `<span style="color:#34d399">Готово</span> за ${(r.ms / 1000).toFixed(1)} с • ${esc(r.name)} • страниц ${r.images} • символов ${r.chars} • уверенность ${r.confidence}%<br>Категории: ${r.categories.length ? r.categories.map((x) => `<span class="chip">${esc(x)}</span>`).join(' ') : '—'}<pre style="white-space:pre-wrap;max-height:260px;overflow:auto">${esc(r.text)}</pre>`;
+      } catch (e) { $('#oOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+    $('#oTest').onclick = () => ocrRun({});
+    $('#oPick').onclick = () => $('#oFile').click();
+    $('#oFile').onchange = async () => {
+      if (!$('#oFile').files.length) return;
+      const [f] = await API.readFiles($('#oFile').files);
+      ocrRun({ name: f.name, base64: f.base64 });
+    };
     $('#aMode').onchange = () => { $('#aLdap').style.display = $('#aMode').value === 'ldap' ? '' : 'none'; };
     const aform = () => ({ mode: $('#aMode').value, url: $('#aUrl').value, security: $('#aSec').value, bindDn: $('#aBind').value, password: $('#aPass').value, baseDn: $('#aBase').value, filter: $('#aFilter').value, autoHours: $('#aAuto').value, rejectUnauthorized: $('#aCert').checked, markMissing: $('#aMiss').checked });
     $('#aSave').onclick = async () => { await call('saveDirectorySettings', { settings: aform() }); toast('Настройки каталога сохранены'); go('connectors'); };

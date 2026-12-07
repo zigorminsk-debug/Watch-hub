@@ -69,13 +69,22 @@ CSV определяется по `name` + `director`/`unp`/`domains`.
 ## Сделка (`deals`)
 
 CSV определяется по `manager` + `supplier`.
-Поля: `id`, `date`, `manager` (логин), `supplier` (точное название контрагента), `item`, `price`, `amount`.
+Поля: `id`, `doc` (номер документа; строки одного документа — одна закупка при поиске дробления), `date`, `manager` (логин),
+`supplier` (точное название контрагента), `item`, `price`, `amount`. Для `SPLIT_PURCHASE` нужны `date` и `amount`
+(порог тендера и окно — «Политики» → пороги `tenderThreshold`, `splitWindowDays`, `splitMinShare`).
 
 ## EML
 
 Стандартные письма (экспорт из Outlook/Thunderbird, журналирование Exchange). Разбираются заголовки
 From/To/Cc/Bcc/Subject/Date (RFC 2047), multipart, base64/quoted-printable, кодировки UTF-8/Windows-1251/KOI8-R;
-из вложений извлекается текст (txt, html, docx, xlsx, pptx, odt), зашифрованные ZIP помечаются.
+из вложений извлекается текст (txt, html, docx, xlsx, pptx, odt, pdf), зашифрованные ZIP помечаются.
+
+**OCR (v0.5.0).** Вложения-изображения (png, jpg/jpeg/jfif, bmp, webp, pbm) размером от 3 КБ и PDF, в которых меньше
+40 символов текста на страницу (сканы), распознаются tesseract.js (rus+eng). У вложения появляются поля
+`ocr: true` и `ocrConfidence` (0–100), распознанный текст дописывается в `text`. В PDF распознаются изображения
+JPEG (DCTDecode) и Flate (1/8 бит, серый/RGB); CCITT G4 и JBIG2 пропускаются. Настройки — «Коннекторы» → «Распознавание текста (OCR)»
+(хранятся в `connectors.ocr`: `enabled`, `langs`, `maxImagesPerImport`, `maxPdfPages`, `minBytes`, `maxBytes`, `timeoutSec`).
+Пример: `samples/scan-letter.eml` (снимок экрана с себестоимостью на личную почту), `samples/scan-sebestoimost.pdf|png`.
 
 ## Синонимы колонок CSV событий (v0.2.0)
 Выгрузки сторонних систем (DLP, NGFW, трекинг-логи Exchange) можно импортировать без переименования колонок:

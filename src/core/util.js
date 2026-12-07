@@ -76,6 +76,13 @@ function uid(prefix) {
   return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 }
 
+/** Русское склонение: plural(3, 'закупка', 'закупки', 'закупок') → «3 закупки». */
+function plural(n, one, few, many) {
+  const a = Math.abs(n) % 100, b = a % 10;
+  const w = a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many;
+  return n + ' ' + w;
+}
+
 function dayKey(ts) {
   const d = new Date(ts);
   if (isNaN(d)) return 'unknown';
@@ -131,4 +138,5 @@ module.exports = {
   maxSeverity,
   bumpSeverity,
   escapeHtml,
+  plural,
 };

@@ -169,7 +169,7 @@ test('API: IMAP-синхронизация инкрементальная, вх�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-imap-'));
   const api = createApi(dir, { actor: 'tester' });
   t.after(() => { srv.close(); api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;emails\nivanov;Иванов Алексей;Продажи;ivanov@watchco.by\n' }] });
+  await api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;emails\nivanov;Иванов Алексей;Продажи;ivanov@watchco.by\n' }] });
   api.saveImapSettings({ settings: { host: '127.0.0.1', port: srv.address().port, security: 'none', user: 'journal', password: 'p@ss"w', mailbox: 'INBOX' } });
   const raw = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f)).toString('latin1')).join('\n');
   assert.ok(raw.length > 0);

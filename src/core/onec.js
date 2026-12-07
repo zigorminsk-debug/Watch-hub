@@ -211,7 +211,7 @@ function tableToRecords(rows, sourceName = '') {
       for (const k of Object.keys(c)) if (!c[k] || (Array.isArray(c[k]) && !c[k].length)) delete c[k];
       if (c.name) out.counterparties.push(c);
     } else {
-      const d = { id: '1C-' + (o.number ? o.number.replace(/\s+/g, '') : sourceName + '-' + n) + (o.item ? '-' + n : ''), date: ruDate(o.date), manager: o.manager, supplier: o.supplier, item: o.item, qty: num(o.qty), price: num(o.price), amount: num(o.amount) };
+      const d = { id: '1C-' + (o.number ? o.number.replace(/\s+/g, '') : sourceName + '-' + n) + (o.item ? '-' + n : ''), doc: o.number ? o.number.replace(/\s+/g, '') : undefined, date: ruDate(o.date), manager: o.manager, supplier: o.supplier, item: o.item, qty: num(o.qty), price: num(o.price), amount: num(o.amount) };
       if (!d.price && d.amount && d.qty && +d.qty) d.price = String(+(+d.amount / +d.qty).toFixed(2));
       for (const k of Object.keys(d)) if (d[k] === '' || d[k] === undefined) delete d[k];
       if (d.supplier) out.deals.push(d);
@@ -290,13 +290,13 @@ function parseCommerceML(xmlText) {
     const items = kids(kid(doc, 'Товары'), 'Товар');
     items.forEach((t, i) => {
       const d = {
-        id: `1C-${number}-${i + 1}`, date: txt(doc, 'Дата').slice(0, 10), manager, supplier: sup.name,
+        id: `1C-${number}-${i + 1}`, doc: number, date: txt(doc, 'Дата').slice(0, 10), manager, supplier: sup.name,
         item: txt(t, 'Наименование'), qty: num(txt(t, 'Количество')), price: num(txt(t, 'ЦенаЗаЕдиницу')), amount: num(txt(t, 'Сумма')),
       };
       for (const k of Object.keys(d)) if (d[k] === '') delete d[k];
       out.deals.push(d);
     });
-    if (!items.length) out.deals.push({ id: `1C-${number}`, date: txt(doc, 'Дата').slice(0, 10), manager, supplier: sup.name, amount: num(txt(doc, 'Сумма')) });
+    if (!items.length) out.deals.push({ id: `1C-${number}`, doc: number, date: txt(doc, 'Дата').slice(0, 10), manager, supplier: sup.name, amount: num(txt(doc, 'Сумма')) });
   }
   return out;
 }

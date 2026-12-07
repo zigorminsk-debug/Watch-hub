@@ -139,6 +139,11 @@ function parseMime(raw, out) {
   const disp = h['content-disposition'] || '';
   const filename = param(disp, 'filename') || param(ct, 'name');
   const dec = decodeBody(body, h['content-transfer-encoding'], param(ct, 'charset'));
+  // Вложенное письмо (журнальный отчёт Exchange, пересылка «как вложение»): сохраняем исходный текст для разбора
+  if (/^message\/rfc822/i.test(ct)) {
+    out.embedded.push(dec.buf.toString('latin1'));
+    if (!filename) return h;
+  }
   if (filename || /attachment/i.test(disp)) {
     const ex = extractText(filename || 'file.bin', dec.buf);
     const att = { name: filename || 'attachment', size: dec.buf.length, text: ex.text ? ex.text.slice(0, 200000) : undefined, encrypted: ex.encrypted || undefined };
@@ -150,9 +155,37 @@ function parseMime(raw, out) {
   return h;
 }
 
+const EMAIL_RE = /[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+/g;
+
+/**
+ * Журнальный отчёт Exchange / Exchange Online (envelope journaling, заголовок X-MS-Journal-Report):
+ * внешнее письмо от MicrosoftExchange…@ с конвертом (Sender/To/Cc/Bcc/Expanded/Forwarded) и оригиналом во вложении message/rfc822.
+ * Разбираем оригинал, а получателей дополняем из конверта — только там видны скрытые копии (Bcc) и участники рассылок.
+ */
+function unwrapJournalReport(out, raw) {
+  const inner = parseEml(out.embedded[0]);
+  const envelope = out.text.join('\n');
+  const rcpt = [];
+  let sender = '';
+  for (const line of envelope.replace(/\r/g, '').split('\n')) {
+    const m = line.match(/^\s*(Sender|From|To|Cc|Bcc|Recipient|Expanded|Forwarded)\s*:(.*)$/i);
+    if (!m) continue;
+    const found = (m[2].match(EMAIL_RE) || []).map(cleanEmail);
+    if (/^(sender|from)$/i.test(m[1])) sender = sender || found[0] || '';
+    else rcpt.push(...found);
+    // «To: dl@…, Expanded: member@…» — адреса после Expanded/Forwarded уже попали в found
+  }
+  inner.from = inner.from || sender;
+  inner.to = [...new Set([...inner.to, ...rcpt])].filter((x) => x !== inner.from);
+  inner.bytes = String(raw).length;
+  inner.source = 'eml-journal';
+  return inner;
+}
+
 function parseEml(raw) {
-  const out = { text: [], html: [], attachments: [] };
+  const out = { text: [], html: [], attachments: [], embedded: [] };
   const h = parseMime(String(raw), out);
+  if (h['x-ms-journal-report'] !== undefined && out.embedded.length) return unwrapJournalReport(out, raw);
   const addrs = (s) => decodeWords(s || '').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(cleanEmail).filter((x) => x.includes('@'));
   const d = new Date(h.date);
   const msgId = String(h['message-id'] || '').replace(/[<>\s]/g, '');

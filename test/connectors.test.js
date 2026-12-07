@@ -214,3 +214,28 @@ test('API: защищаемая база через CSV и журнал дейс
   api.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('журнальный отчёт Exchange (X-MS-Journal-Report): разбирается оригинал, скрытые копии из конверта', async (t) => {
+  const { parseEml } = require('../src/core/importers');
+  const raw = fs.readFileSync(path.join(__dirname, '..', 'samples', 'exchange-journal-report.eml')).toString('latin1');
+  const e = parseEml(raw);
+  assert.strictEqual(e.from, 'petrov@watchco.by', 'отправитель — автор письма, а не MicrosoftExchange…@');
+  assert.ok(e.to.includes('petrov.home@gmail.com'), 'Bcc виден только в конверте журнала');
+  assert.ok(e.to.includes('kozlov@watchco.by'), 'участник рассылки (Expanded)');
+  assert.ok(!e.to.includes('journal@watchco.by'));
+  assert.strictEqual(e.subject, 'Себестоимость по объекту');
+  assert.strictEqual(e.messageId, 'a1b2c3@mail.watchco.by', 'дедупликация по Message-ID оригинала');
+  assert.ok(/строго конфиденциально/.test(e.text));
+  // Обычное письмо с пересланным .eml-вложением не разворачивается
+  const fwd = parseEml('From: a@watchco.by\r\nTo: b@watchco.by\r\nSubject: fwd\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nсм. вложение\r\n--b\r\nContent-Type: message/rfc822; name="orig.eml"\r\nContent-Disposition: attachment; filename="orig.eml"\r\n\r\nFrom: x@y.by\r\nSubject: inner\r\n\r\nhello\r\n--b--\r\n');
+  assert.strictEqual(fwd.from, 'a@watchco.by');
+  assert.strictEqual(fwd.attachments.length, 1);
+  // Через API: инцидент на сотрудника-автора
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wh-jr-'));
+  const api = createApi(dir, { actor: 'tester' });
+  t.after(() => { api.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await api.importFiles({ files: [{ name: 'emp.csv', text: 'login;name;department;emails\npetrov;Петров Пётр;Закупки;petrov@watchco.by\nsidorova;Сидорова Анна;Продажи;sidorova@watchco.by\n' }] });
+  await api.importFiles({ files: [{ name: 'journal.eml', text: raw }] });
+  const inc = api.listIncidents({ user: 'petrov' }).items.map((i) => i.rule);
+  assert.ok(inc.includes('SECRET_TO_PERSONAL'), JSON.stringify(inc));
+});

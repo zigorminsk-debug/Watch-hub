@@ -98,6 +98,12 @@ JPEG (DCTDecode) и Flate (1/8 бит, серый/RGB); CCITT G4 и JBIG2 про
 (хранятся в `connectors.ocr`: `enabled`, `langs`, `maxImagesPerImport`, `maxPdfPages`, `minBytes`, `maxBytes`, `timeoutSec`).
 Пример: `samples/scan-letter.eml` (снимок экрана с себестоимостью на личную почту), `samples/scan-sebestoimost.pdf|png`.
 
+**Журнальные отчёты Exchange (v0.6.1).** Письмо с заголовком `X-MS-Journal-Report` (envelope journaling Exchange / Exchange Online)
+разворачивается: анализируется оригинал из вложения `message/rfc822` (отправитель, тема, текст, вложения, Message-ID для дедупликации),
+а к получателям добавляются адреса из конверта журнала (`To/Cc/Bcc/Recipient`, `Expanded:`, `Forwarded:`) — только там видны
+скрытые копии и участники рассылок. `source = 'eml-journal'`. Пример: `samples/exchange-journal-report.eml`.
+Обычное письмо с пересланным `.eml`-вложением не разворачивается (вложение остаётся вложением).
+
 ## Синонимы колонок CSV событий (v0.2.0)
 Выгрузки сторонних систем (DLP, NGFW, трекинг-логи Exchange) можно импортировать без переименования колонок:
 `timestamp/datetime/date/time/дата/время → ts`, `username/login/account/пользователь/логин → user`,
@@ -134,7 +140,7 @@ JPEG (DCTDecode) и Flate (1/8 бит, серый/RGB); CCITT G4 и JBIG2 про
 Раздел «Коннекторы». Только чтение (`EXAMINE`, `BODY.PEEK[]`), забираются лишь новые письма (UID > последнего, с учётом UIDVALIDITY),
 дедупликация по `Message-ID`. Пароль хранится зашифрованным Windows DPAPI (`safeStorage`); в браузерном режиме — обфускация.
 Автосинхронизация — каждые N минут (настройка), проверка раз в минуту в главном процессе.
-Как получить журналирующий ящик: Exchange — правило журналирования или транспортное правило «Bcc на journal@»;
+Как получить журналирующий ящик: Exchange — правило журналирования или транспортное правило «Bcc на journal@» (пошагово — [GUIDE.md](GUIDE.md), 9.2);
 Postfix — `always_bcc = journal@company.by`; Яндекс 360 / Google Workspace — правило пересылки копий.
 
 ## Active Directory / LDAP (v0.4.0)

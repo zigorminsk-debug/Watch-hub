@@ -101,6 +101,7 @@ gh run list --limit 5                   # состояние CI
 | Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
 | Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
+| Руководство пользователя/администратора (входит в установщик, `resources\docs`) | `docs/GUIDE.md` — **обновляйте при изменении интерфейса, ролей, коннекторов, порогов** |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` (все экраны), `scripts/gui-auth-flow-jsdom.js` (сценарий входа, нужен dev-сервер с пустыми данными) |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |

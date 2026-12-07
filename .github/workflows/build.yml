@@ -113,6 +113,36 @@ jobs:
             $who = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '-' }
             Write-Output "::notice title=Signature::$(Split-Path $f -Leaf): $($sig.Status) ($who)"
           }
+      - name: Проверка удаления (данные и пароли)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          # Переустановка и тихое удаление сохраняют %APPDATA%\Watch-Hub; /S --delete-app-data — удаляет.
+          # Вопрос «Удалить также данные?» при обычном удалении (resources/installer.nsh) интерактивный — в CI проверяется его компиляция.
+          $exe = Get-ChildItem dist\*.exe | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'WatchHubInstall'
+          $data = Join-Path $env:APPDATA 'Watch-Hub\data'
+          $marker = Join-Path $data 'ci-marker.txt'
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          Set-Content -Path $marker -Value 'marker'
+          function Run($file, $argList) {
+            $p = Start-Process -FilePath $file -ArgumentList $argList -PassThru
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Output "::error title=Uninstall::timeout $file"; exit 1 }
+            return $p.ExitCode
+          }
+          $un = Join-Path $dest 'Uninstall Watch-Hub.exe'
+          $res = @()
+          Run $exe.FullName @('/S', "/D=$dest") | Out-Null
+          $res += 'reinstall=' + $(if (Test-Path $marker) { 'kept' } else { 'LOST' })
+          if (-not (Test-Path $un)) { Write-Output "::error title=Uninstall::no uninstaller $un"; exit 1 }
+          $c1 = Run $un @('/S', "_?=$dest")
+          $res += "silent=$(if (Test-Path $marker) { 'kept' } else { 'LOST' })(exit $c1)"
+          Run $exe.FullName @('/S', "/D=$dest") | Out-Null
+          $c2 = Run $un @('/S', '--delete-app-data', "_?=$dest")
+          $res += "delete-app-data=$(if (Test-Path $marker) { 'STILL-THERE' } else { 'removed' })(exit $c2)"
+          $msg = $res -join ' '
+          if ($msg -match 'LOST|STILL') { Write-Output "::error title=Uninstall::$msg"; exit 1 }
+          Write-Output "::notice title=Uninstall::$msg"
       - uses: actions/upload-artifact@v7
         with:
           name: Watch-Hub-Setup-win-x64-${{ github.run_number }}

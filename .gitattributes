@@ -1,5 +1,6 @@
 * text=auto eol=lf
 *.eml -text
 *.ps1 -text
+*.nsh -text
 *.png binary
 *.ico binary

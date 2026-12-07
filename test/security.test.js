@@ -223,3 +223,42 @@ test('резервная копия: обязательный пароль пр�
   assert.deepStrictEqual((await other.dispatch('listUsers', {}, tok2)).users.map((u) => u.login), ['boss'], 'пользователи остались текущими');
   assert.ok((await other.dispatch('listAudit', {}, tok2)).some((a) => a.action === 'importBackup'));
 });
+
+test('отключение входа: только администратор, слово и пароль, данные и журнал сохраняются, после перезапуска — без пароля', async (t) => {
+  const dir = tmp();
+  let api = mk(dir);
+  t.after(() => api.close());
+  api.loadDemo();
+  const first = await api.dispatch('saveUser', { user: { login: 'admin', role: 'admin', password: 'Admin-1234' } });
+  const adm = first.token;
+  await api.dispatch('saveUser', { user: { login: 'admin2', role: 'admin', windows: 'CORP\\ivanov' } }, adm);
+  await api.dispatch('saveUser', { user: { login: 'petrov', role: 'analyst', password: 'Analyst-123' } }, adm);
+  const an = (await api.dispatch('login', { login: 'petrov', password: 'Analyst-123' })).token;
+  const events = api.getState().counts.events;
+
+  assert.strictEqual(await code(api.dispatch('disableLogin', { confirm: 'ОТКЛЮЧИТЬ', password: 'Analyst-123' }, an)), 'FORBIDDEN');
+  assert.match(await code(api.dispatch('disableLogin', { confirm: 'да', password: 'Admin-1234' }, adm)), /ОТКЛЮЧИТЬ/);
+  assert.strictEqual(await code(api.dispatch('disableLogin', { confirm: 'ОТКЛЮЧИТЬ', password: 'неверный' }, adm)), 'BAD_LOGIN');
+  assert.strictEqual((await api.dispatch('authStatus', {}, adm)).mode, 'login');
+
+  const r = await api.dispatch('disableLogin', { confirm: 'ОТКЛЮЧИТЬ', password: 'Admin-1234' }, adm);
+  assert.strictEqual(r.removed, 3);
+  const st = await api.dispatch('authStatus', {}, null);
+  assert.strictEqual(st.mode, 'open');
+  assert.strictEqual(st.user.role, 'admin');
+  assert.strictEqual(api.getState().counts.events, events, 'данные не тронуты');
+  assert.ok(api.listAudit().some((a) => /Вход ОТКЛЮЧЁН/.test(a.details || a.text || JSON.stringify(a))), 'запись в журнале');
+  assert.match(await code(api.dispatch('disableLogin', { confirm: 'ОТКЛЮЧИТЬ' }, null)), /и так не настроен/);
+
+  api.close();
+  api = mk(dir);
+  assert.strictEqual((await api.dispatch('authStatus', {}, null)).mode, 'open', 'после перезапуска вход не требуется');
+  assert.strictEqual(api.listUsers().users.length, 0);
+
+  // Администратор, вошедший под учётной записью Windows без пароля, отключает вход без пароля
+  const f2 = await api.dispatch('saveUser', { user: { login: 'winadm', role: 'admin', windows: 'CORP\\ivanov' } });
+  assert.ok(f2.token);
+  await api.dispatch('saveUser', { user: { login: 'admin3', role: 'admin', password: 'Admin-1234' } }, f2.token);
+  const w = (await api.dispatch('loginWindows', {})).token;
+  assert.strictEqual((await api.dispatch('disableLogin', { confirm: 'ОТКЛЮЧИТЬ' }, w)).removed, 2);
+});

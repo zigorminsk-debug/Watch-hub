@@ -106,6 +106,7 @@ const AUDITED = {
   // v0.6.0 — безопасность и обновления (пароли в журнал не попадают)
   saveUser: (a, r) => `${r.created ? 'Создан' : 'Изменён'} пользователь ${r.user.login} (${r.user.roleLabel}${r.user.windows ? ', Windows: ' + r.user.windows : ''}${r.user.disabled ? ', отключён' : ''})${(a.user || {}).password ? ', задан пароль' : ''}`,
   deleteUser: (a) => `Удалён пользователь ${a.login}`,
+  disableLogin: (a, r) => `Вход ОТКЛЮЧЁН: удалены все пользователи Watch-Hub (${r.removed}), программа открывается без пароля`,
   changePassword: () => 'Пользователь сменил свой пароль',
   saveSecurity: (a) => `Параметры безопасности: ${JSON.stringify(a.settings || {})}`,
   enableEncryption: (a, r) => `Включено шифрование хранилища (ключ ${r.keyId}, защита ключа: ${r.protector})${(r.removedPlainFiles || []).length ? '; удалены открытые копии: ' + r.removedPlainFiles.map((f) => path.basename(f)).join(', ') : ''}`,
@@ -891,6 +892,14 @@ function createApi(dataDir, options = {}) {
     deleteUser({ login } = {}) {
       const s = ctxSession();
       return auth.deleteUser(login, { actorLogin: s && !s.open ? s.login : null });
+    },
+
+    /** Вернуть режим без входа (все пользователи удаляются). Требует слово ОТКЛЮЧИТЬ и пароль текущего администратора. */
+    disableLogin({ confirm, password } = {}) {
+      if (confirm !== 'ОТКЛЮЧИТЬ') throw new Error('Для отключения входа введите слово ОТКЛЮЧИТЬ');
+      const s = ctxSession();
+      if (!s || s.open) throw new Error('Вход и так не настроен');
+      return auth.disableLogin(s.login, password);
     },
 
     getSecurity() {

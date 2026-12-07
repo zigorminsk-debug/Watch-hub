@@ -214,6 +214,22 @@ class Auth {
     return { ok: true };
   }
 
+  /**
+   * Отключить вход: удалить всех пользователей Watch-Hub и завершить все сеансы → открытый режим.
+   * Данные, политики, шифрование и журнал не затрагиваются. Если у администратора есть пароль — нужно его подтвердить.
+   */
+  disableLogin(actorLogin, password) {
+    if (this.open) throw new Error('Вход и так не настроен');
+    const u = this.findUser(actorLogin);
+    if (!u || u.disabled || u.role !== 'admin') throw authError('FORBIDDEN', 'Отключить вход может только администратор');
+    if (u.pw && !secure.verifyPassword(password || '', u.pw)) throw authError('BAD_LOGIN', 'Пароль указан неверно');
+    const removed = this.users.length;
+    this.getData().users = [];
+    this.sessions.clear();
+    this.save();
+    return { ok: true, removed };
+  }
+
   changePassword(login, oldPassword, newPassword, keepToken) {
     const u = this.findUser(login);
     if (!u) throw new Error('Пользователь не найден');

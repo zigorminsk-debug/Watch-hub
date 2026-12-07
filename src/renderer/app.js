@@ -866,6 +866,12 @@
           <div class="small muted" style="margin-top:6px">${u.osAccount ? `Текущая учётная запись Windows: <a id="uMine">${esc(u.osAccount)}</a> (нажмите, чтобы подставить).` : 'Вход под учётной записью Windows доступен только в настольном приложении.'} Пароль можно не задавать, если указана учётная запись Windows. Изменение пароля другим пользователям — сброс; свой пароль меняется кнопкой «Пароль» вверху.</div>
           <p><button class="btn primary" id="uSave">Сохранить пользователя</button> <button class="btn" id="uNew">Очистить форму</button></p>
           <details><summary class="small muted">Права ролей</summary><table style="margin-top:8px"><tr><th>Право</th>${Object.values(u.roles).map((r) => `<th style="text-align:center">${esc(r.label)}</th>`).join('')}</tr>${permRows}</table></details>
+          ${u.open ? '' : `<h3 style="margin-top:16px">Отключить вход</h3>
+          <div class="small muted">Удаляет <b>всех</b> пользователей Watch-Hub (${u.users.length}) и завершает сеансы — программа снова будет открываться без пароля
+            у любого, кто войдёт в Windows под этой учётной записью. Данные, политики, шифрование и журнал сохраняются. Включить вход снова — создать администратора.</div>
+          <div class="form-grid"><div><label>Ваш пароль${me && me.via === 'windows' ? ' (если задан)' : ''}</label><input id="dlPass" type="password" autocomplete="current-password"></div>
+            <div><label>Введите ОТКЛЮЧИТЬ</label><input id="dlWord" autocomplete="off"></div></div>
+          <p><button class="btn danger" id="dlGo">Отключить вход</button></p>`}
         </div>
         <div>
           <div class="card"><h3>Вход и сеансы</h3>
@@ -927,6 +933,16 @@
     $('#uNew').onclick = () => fillUser(null);
     $$('[data-uedit]').forEach((b) => { b.onclick = () => fillUser(u.users.find((x) => x.login === b.dataset.uedit)); });
     $$('[data-udel]').forEach((b) => { b.onclick = async () => { if (confirm(`Удалить пользователя ${b.dataset.udel}?`)) { await call('deleteUser', { login: b.dataset.udel }); toast('Пользователь удалён'); go('admin'); } }; });
+    if ($('#dlGo')) $('#dlGo').onclick = async () => {
+      if ($('#dlWord').value.trim() !== 'ОТКЛЮЧИТЬ') return toast('Для отключения входа введите слово ОТКЛЮЧИТЬ', true);
+      if (!confirm('Удалить всех пользователей Watch-Hub и открывать программу без пароля?')) return;
+      try {
+        await call('disableLogin', { confirm: 'ОТКЛЮЧИТЬ', password: $('#dlPass').value });
+      } catch (_) { return; }
+      API.setToken(null);
+      toast('Вход отключён: программа открывается без пароля');
+      boot();
+    };
     $('#uSave').onclick = async () => {
       const user = { login: $('#uLogin').value, name: $('#uName').value, role: $('#uRole').value, windows: $('#uWin').value, password: $('#uPass').value, mustChange: $('#uMust').checked, disabled: $('#uDis').checked, unlock: true };
       const r = await call('saveUser', { user });

@@ -89,7 +89,12 @@ gh workflow run build.yml --ref <ветка>                # ручной за�
 * Мастер установки на русском (и английском), выбор каталога, ярлыки на рабочем столе и в «Пуске».
 * Страница с условиями использования: `resources/license_ru.txt` (правовые требования).
 * Установка для текущего пользователя (без прав администратора; повышение — по запросу).
-* Данные: `%APPDATA%\Watch-Hub\data\watchhub.db` (SQLite; до v0.3 — `watchhub-data.json`, переносится автоматически) — не удаляются при деинсталляции.
+* Данные: `%APPDATA%\Watch-Hub\data\watchhub.db` (SQLite; до v0.3 — `watchhub-data.json`, переносится автоматически).
+* Удаление (v0.7.1, `resources/installer.nsh` → макрос `customUnInstall`, подключён через `build.nsis.include`): при обычном удалении —
+  вопрос «Удалить также данные?» (по умолчанию «Нет»); при обновлении (`--updated`) и тихом удалении `/S` данные остаются;
+  `/S --delete-app-data` — удаляет (ключ обрабатывает шаблон electron-builder). **Файл `.nsh` хранить в UTF-8 с BOM**, иначе
+  makensis прочитает кириллицу как ANSI. Шаг CI «Проверка удаления» проверяет: переустановка и `/S` сохраняют
+  `%APPDATA%\Watch-Hub\data`, `/S --delete-app-data` удаляет; аннотация `Uninstall: reinstall=kept silent=kept(exit 0) delete-app-data=removed(exit 0)`.
 * E2E-смоук дополнительно проверяет хранилище: `storage=sqlite restart=0/N` в аннотации означает, что после перезапуска 0 событий переанализировано, N взято из кеша.
 * В комплекте: `resources\collector\Collect-WatchHubEvents.ps1`, `resources\samples\*`.
 

@@ -1,7 +1,7 @@
 {
   "name": "watch-hub",
   "productName": "Watch-Hub",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Watch-Hub — система выявления инсайдерских рисков: утечки коммерческой информации, сговоры сотрудников, работа на конкурентов",
   "main": "src/main/main.js",
   "author": "Watch-Hub",
@@ -79,6 +79,7 @@
       "artifactName": "Watch-Hub-Setup-${version}.${ext}"
     },
     "nsis": {
+      "include": "resources/installer.nsh",
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,

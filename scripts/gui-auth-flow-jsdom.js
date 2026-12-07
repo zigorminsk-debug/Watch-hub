@@ -1,7 +1,7 @@
 'use strict';
 /**
  * Сценарий входа в GUI без браузера (v0.6.0): первый администратор → выход → неверный пароль → вход →
- * аналитик не видит «Администрирование» → шифрование включено из интерфейса.
+ * аналитик не видит «Администрирование» → шифрование включено из интерфейса → вход отключён администратором (v0.7.1).
  * Нужен отдельный dev-сервер с ПУСТЫМ каталогом данных:
  *   WATCHHUB_DATA=$(mktemp -d) PORT=5174 node dev/server.js &
  *   WH_URL=http://localhost:5174/ NODE_PATH=/tmp/jd/node_modules node scripts/gui-auth-flow-jsdom.js
@@ -59,6 +59,20 @@ const type = (w, s, v) => { q(w, s).value = v; };
   w.close();
   w = await open();
   check(visible(w, '#loginScreen'), 'новое окно (без токена) — экран входа');
+  // v0.7.1: отключение входа администратором → программа снова открывается без пароля
+  type(w, '#lgLogin', 'admin'); type(w, '#lgPass', 'Admin-1234'); q(w, '#lgGo').click(); await wait(1200);
+  q(w, '[data-view="admin"]').click(); await wait(900);
+  check(!!q(w, '#dlGo'), 'администрирование: блок «Отключить вход»');
+  type(w, '#dlPass', 'Admin-1234'); type(w, '#dlWord', 'не то'); q(w, '#dlGo').click(); await wait(500);
+  check(/ОТКЛЮЧИТЬ/.test(q(w, '#toast').textContent) && !visible(w, '#loginScreen'), 'без слова ОТКЛЮЧИТЬ — отказ');
+  type(w, '#dlWord', 'ОТКЛЮЧИТЬ'); type(w, '#dlPass', 'wrong-pass1'); q(w, '#dlGo').click(); await wait(800);
+  check(/неверно/.test(q(w, '#toast').textContent), 'неверный пароль — отказ');
+  type(w, '#dlPass', 'Admin-1234'); q(w, '#dlGo').click(); await wait(1500);
+  check(!visible(w, '#loginScreen') && /вход не настроен/.test(q(w, '#userBox').textContent), 'вход отключён, открытый режим');
+  w.close();
+  w = await open();
+  check(!visible(w, '#loginScreen'), 'новое окно — без входа');
+  check(/включено/.test((q(w, '[data-view="admin"]').click(), await wait(900), q(w, '#view').textContent)), 'шифрование осталось включённым');
   console.log('errors:', errs);
   process.exit(errs.length ? 1 : 0);
 })();

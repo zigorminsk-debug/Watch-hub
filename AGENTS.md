@@ -78,6 +78,8 @@ gh run list --limit 5                   # состояние CI
 * **Окно анализа (v0.7.0)**: `store.data.events` — только события окна, **не вся база**. Нужны все события — `store.allEvents()`
   (резервная копия) или `store.eventsPage()` (постранично); проверка «уже есть» при импорте — `store.hasEvent(id)`, а не поиск по
   `data.events`. Тесты окна — `test/window.test.js` (база с историей: демо ×3 со сдвигом 0/120/240 дней).
+* **`resources/installer.nsh`** (вопрос об удалении данных при деинсталляции) — только **UTF-8 с BOM**; локально makensis недоступен,
+  проверка — компиляция в CI и шаг «Проверка удаления».
 * **Двоичные файлы в интерфейсе** сохраняйте `API.save(name, base64, mime, true)` (IPC `saveFile` с флагом `base64`).
 * **Новые демо-данные — только в конце `generateDemo()` и без ГПСЧ** (иначе сдвинутся все случайные события, см. WORKLOG v0.2.0).
 
@@ -92,7 +94,8 @@ gh run list --limit 5                   # состояние CI
 | Закупки: концентрация, переплата, дробление под порог | `src/core/procurement.js` |
 | OCR изображений и PDF-сканов | `src/core/ocr.js`, `src/core/pdf.js` → `extractPdfImages`, `api.js` → `runOcr`/`ocrTest`/`saveOcrSettings` |
 | Скоринг и группы риска | `src/core/engine.js` |
-| Роли, права методов, сеансы, вход | `src/core/auth.js` (`ROLES`, `PERMS`, `METHOD_PERMS`), `api.js` → `dispatch` |
+| Роли, права методов, сеансы, вход, отключение входа | `src/core/auth.js` (`ROLES`, `PERMS`, `METHOD_PERMS`, `disableLogin`), `api.js` → `dispatch`/`disableLogin` |
+| Деинсталлятор (вопрос об удалении данных) | `resources/installer.nsh`, `package.json` → `build.nsis.include` |
 | Шифрование хранилища, пароли, резервные копии | `src/core/secure.js`, `src/core/store.js` (`enableEncryption`, `unlock`), `src/main/main.js` → `dpapiProtector` |
 | Обновления | `src/core/updater.js`, `scripts/make-update-manifest.js`, `main.js` → `installUpdate`, `build.yml` (latest.yml, смоук `--smoke-update-dir`) |
 | Импорт форматов | `src/core/importers.js`, `src/core/extract.js`, `src/core/pdf.js`, `src/core/weblogs.js` |

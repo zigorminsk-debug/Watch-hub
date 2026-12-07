@@ -55,7 +55,8 @@
 |---|---|---|
 | [#1 47724201123](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724201123) | c607eb9 — первая версия | ✅ test, ✅ build-windows; артефакт `Watch-Hub-Setup-win-x64-1` (≈116 МБ exe) |
 | [#2 47724618789](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724618789) | da57d5f — E2E smoke + docs | ✅ test, ✅ build-windows. Smoke: `ok=True events=5856 incidents=58 findings=7 highRisk=6`, все 10 экранов отрисованы, ошибок консоли нет. Предупреждение: actions на Node 20 устарели |
-| #3 | обновление actions до v7/v8/v3 + WORKLOG | см. следующую запись / `gh run list` |
+| [#3 47724959714](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47724959714) | обновление actions до v7/v8/v3 + README/AGENTS/ROADMAP/WORKLOG | ✅ test, ✅ build-windows, smoke `ok=True`, 116 МБ; предупреждений Node 20 больше нет |
+| #4 | запись результатов #3 в WORKLOG (только документация) | ожидается ✅ — проверить `gh run list --branch arena/c749102c-watch-hub` |
 
 ### Проверка GUI без браузера (jsdom)
 ```bash

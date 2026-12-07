@@ -41,10 +41,19 @@ window.API = {
     throw err;
   },
 
-  /** Сохранение текстового файла: диалог в Electron, скачивание в браузере. */
-  async save(filename, content, mime) {
-    if (window.watchhub) return window.watchhub.saveFile(filename, content);
-    const blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+  /**
+   * Сохранение файла: диалог в Electron, скачивание в браузере.
+   * base64 = true — content это двоичные данные в base64 (XLSX, CSV из exportTable).
+   */
+  async save(filename, content, mime, base64) {
+    if (window.watchhub) return window.watchhub.saveFile(filename, content, base64);
+    let body = content;
+    if (base64) {
+      const bin = atob(content);
+      body = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) body[i] = bin.charCodeAt(i);
+    }
+    const blob = new Blob([body], { type: mime || 'text/plain;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = filename;

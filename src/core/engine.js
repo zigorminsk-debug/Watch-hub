@@ -98,6 +98,36 @@ function analysisSignature(data) {
 }
 
 /**
+ * Анализ одного события (или восстановление из записи кеша hit = { u, a?, r }).
+ * Возвращает { ev (с определённым сотрудником), res, entry (запись для кеша) }.
+ */
+function analyzeRaw(raw, ctx, policy, hit) {
+  if (hit) {
+    const ev = { ...raw, user: hit.u };
+    if (hit.a !== undefined) ev.action = hit.a;
+    return { ev, res: hit.r, entry: hit };
+  }
+  const ev = resolveUser(raw, ctx);
+  const res = analyzeEvent(ev, policy, ctx);
+  const entry = { u: ev.user, r: res };
+  if (ev.action !== raw.action) entry.a = ev.action;
+  return { ev, res, entry };
+}
+
+/** Инциденты события с идентификаторами и статусами аналитика (одинаково для окна анализа и архива). */
+function eventIncidents(ev, res, statusMap = {}) {
+  return res.incidents.map((inc) => {
+    const id = 'I' + fnv1a(inc.rule + ':' + ev.id).toString(36);
+    const st = statusMap[id] || {};
+    return {
+      id, ts: ev.ts, user: ev.user, eventId: ev.id, channel: ev.channel, ...inc,
+      categories: Object.values(res.analysis.categories).map((c) => c.name),
+      status: st.status || 'new', comment: st.comment || '',
+    };
+  });
+}
+
+/**
  * Полный анализ. options.cache — { sig, map: Map, dirty: Map } для инкрементального режима:
  * если подпись совпадает, результаты по уже проанализированным событиям берутся из map,
  * новые вычисляются и складываются в map и dirty (для сохранения в БД).
@@ -120,37 +150,17 @@ function run(data, options = {}) {
   const incidents = [];
   let maxTs = 0;
   for (const raw of data.events || []) {
-    let ev;
-    let res;
     const hit = cache && raw.id ? cache.map.get(raw.id) : null;
-    if (hit) {
-      ev = { ...raw, user: hit.u };
-      if (hit.a !== undefined) ev.action = hit.a;
-      res = hit.r;
-      fromCache++;
-    } else {
-      ev = resolveUser(raw, ctx);
-      res = analyzeEvent(ev, policy, ctx);
+    const { ev, res, entry } = analyzeRaw(raw, ctx, policy, hit);
+    if (hit) fromCache++;
+    else {
       analyzed++;
-      if (cache && raw.id) {
-        const entry = { u: ev.user, r: res };
-        if (ev.action !== raw.action) entry.a = ev.action;
-        cache.map.set(raw.id, entry);
-        cache.dirty.set(raw.id, entry);
-      }
+      if (cache && raw.id) { cache.map.set(raw.id, entry); cache.dirty.set(raw.id, entry); }
     }
     items.push({ ev, res });
     const t = new Date(ev.ts).getTime();
     if (t > maxTs) maxTs = t;
-    for (const inc of res.incidents) {
-      const id = 'I' + fnv1a(inc.rule + ':' + ev.id).toString(36);
-      const st = statusMap[id] || {};
-      incidents.push({
-        id, ts: ev.ts, user: ev.user, eventId: ev.id, channel: ev.channel, ...inc,
-        categories: Object.values(res.analysis.categories).map((c) => c.name),
-        status: st.status || 'new', comment: st.comment || '',
-      });
-    }
+    for (const inc of eventIncidents(ev, res, statusMap)) incidents.push(inc);
   }
 
   const behavior = analyzeBehavior(items, ctx.employees, policy);
@@ -265,4 +275,4 @@ function countBy(arr, key) {
   return o;
 }
 
-module.exports = { run, RISK_GROUPS, buildContext, analysisSignature, ANALYZER_VERSION };
+module.exports = { run, analyzeRaw, eventIncidents, RISK_GROUPS, buildContext, analysisSignature, ANALYZER_VERSION };

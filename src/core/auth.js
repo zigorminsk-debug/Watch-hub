@@ -33,12 +33,12 @@ const ROLES = {
 /** Метод API → требуемое право. Метод, не указанный здесь, доступен только администратору. */
 const METHOD_PERMS = {
   getState: 'view', getDashboard: 'view', listIncidents: 'view', getIncident: 'view', listFindings: 'view', listRisks: 'view',
-  getEmployee: 'view', getGraph: 'view', getPolicy: 'view', testText: 'view', listEmployees: 'view', listCounterparties: 'view',
+  getEmployee: 'view', queryEvents: 'view', getGraph: 'view', getPolicy: 'view', testText: 'view', listEmployees: 'view', listCounterparties: 'view',
   listFingerprints: 'view', listWatermarks: 'view', listDbPrints: 'view', getConnectors: 'view', changePassword: 'view',
   setStatus: 'verdict', setEmployeeStatus: 'verdict',
   importFiles: 'data', addFingerprint: 'data', deleteFingerprint: 'data', extractText: 'data', ocrTest: 'data',
   watermarkCreate: 'data', watermarkDecode: 'data', addDbPrint: 'data', deleteDbPrint: 'data',
-  exportReport: 'report',
+  exportReport: 'report', exportTable: 'report',
   listAudit: 'audit',
   savePolicy: 'policy', resetPolicy: 'policy',
   saveImapSettings: 'connectors', imapTest: 'connectors', imapSync: 'connectors', saveDirectorySettings: 'connectors',

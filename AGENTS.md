@@ -75,6 +75,10 @@ gh run list --limit 5                   # состояние CI
   `META_KEYS` в `store.js`. Новые колонки в таблице `events` — помните, что они **открыты**; чувствительное кладите в `json`.
 * **Новые секции `store.data`** добавляйте в `emptyData()` и `mergeDefaults()`; если секция не должна теряться при «Очистить данные»/демо/
   восстановлении — добавьте её в списки сохраняемых в `clear()` (оба хранилища), `api.loadDemo` и `api.importBackup`.
+* **Окно анализа (v0.7.0)**: `store.data.events` — только события окна, **не вся база**. Нужны все события — `store.allEvents()`
+  (резервная копия) или `store.eventsPage()` (постранично); проверка «уже есть» при импорте — `store.hasEvent(id)`, а не поиск по
+  `data.events`. Тесты окна — `test/window.test.js` (база с историей: демо ×3 со сдвигом 0/120/240 дней).
+* **Двоичные файлы в интерфейсе** сохраняйте `API.save(name, base64, mime, true)` (IPC `saveFile` с флагом `base64`).
 * **Новые демо-данные — только в конце `generateDemo()` и без ГПСЧ** (иначе сдвинутся все случайные события, см. WORKLOG v0.2.0).
 
 ## 6. Карта кода
@@ -95,12 +99,14 @@ gh run list --limit 5                   # состояние CI
 | Отпечатки выгрузок БД (DB_LEAK) | `src/core/dbprint.js` |
 | IMAP-коннектор | `src/core/imap.js` (протокол), `src/core/api.js` → `imapSync` (логика), `src/main/main.js` (DPAPI, таймер) |
 | Журнал действий аналитика | `src/core/api.js` → `AUDITED` |
-| Хранилище (SQLite/JSON, миграция) | `src/core/store.js` |
+| Хранилище (SQLite/JSON, миграция), окно анализа и архив | `src/core/store.js` (`setWindow`, `eventsPage`, `allEvents`, `hasEvent`), `api.js` → `saveRetention` |
+| Хронология | `api.js` → `queryEvents`, `engine.js` → `analyzeRaw`/`eventIncidents`, `app.js` → `views.timeline`/`showEvent` |
+| Выгрузки XLSX/CSV | `src/core/tabular.js`, `api.js` → `exportTable`/`buildTable`, `app.js` → `exportButtons`/`bindExport` |
 | AD/LDAP: протокол / отображение атрибутов / API | `src/core/ldap.js` / `src/core/directory.js` / `api.js` → `directory*` |
 | 1С: XLSX, словари колонок, CommerceML | `src/core/onec.js` |
 | Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/window.test.js` (окно анализа, архив, хронология, выгрузки), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
 | Руководство пользователя/администратора (входит в установщик, `resources\docs`) | `docs/GUIDE.md` — **обновляйте при изменении интерфейса, ролей, коннекторов, порогов** |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` (все экраны), `scripts/gui-auth-flow-jsdom.js` (сценарий входа, нужен dev-сервер с пустыми данными) |
 | Водяные знаки | `src/core/watermark.js` |

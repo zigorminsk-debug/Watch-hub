@@ -26,6 +26,10 @@
  * протектором (DPAPI в Electron), и в БД (kv «encryption») — под паролем восстановления.
  * Если ключ не открывается (другой ПК/пользователь Windows) — хранилище «заперто» (locked),
  * разблокировать можно паролем восстановления.
+ * Окно анализа (v0.7.0, только SQLite): в памяти (data.events) — только события за последние retention.windowDays дней
+ * от самого нового события; более старые остаются в таблице events («архив») и доступны постранично через eventsPage()
+ * (экран «Хронология», выгрузки) и целиком через allEvents() (резервная копия). Таблица events никогда не
+ * перезаписывается из памяти, кроме явных replace()/clear().
  * Важно: события считаются неизменяемыми — правка уже сохранённого события
  * не попадёт в БД (дописываются только новые id). Для замены используйте replace().
  */
@@ -35,6 +39,21 @@ const { defaultPolicy } = require('./defaults');
 const { fnv1a } = require('./util');
 const { DEFAULT_OCR } = require('./ocr');
 const secure = require('./secure');
+
+/** Окно анализа по умолчанию, дней; минимум — MIN_WINDOW_DAYS (меньше нельзя: поведенческой норме и трендам нужна история). */
+const DEFAULT_WINDOW_DAYS = 365;
+const MIN_WINDOW_DAYS = 30;
+
+/** Ключи data, которые переживают «Очистить данные», загрузку демо и восстановление из копии (настройки, а не данные). */
+const SETTINGS_KEYS = ['policy', 'connectors', 'audit', 'users', 'security', 'update', 'retention'];
+
+/** Граница окна (строка YYYY-MM-DD; события с ts >= границы — в окне) по времени самого нового события. */
+function windowCutoff(maxTs, windowDays) {
+  if (!windowDays || !maxTs) return null;
+  const t = new Date(String(maxTs).length <= 10 ? maxTs + 'T00:00:00' : maxTs).getTime();
+  if (!Number.isFinite(t)) return null;
+  return new Date(t - windowDays * 86400e3).toISOString().slice(0, 10);
+}
 
 /** Служебные ключи kv, которые не входят в data и никогда не шифруются. */
 const META_KEYS = new Set(['schemaVersion', 'encryption']);
@@ -67,6 +86,8 @@ function emptyData() {
     users: [],
     security: { sessionMinutes: 30, allowWindowsLogin: true, maxFailed: 5, lockMinutes: 5 },
     update: { source: 'off', repo: 'zigorminsk-debug/Watch-hub', url: '', folder: '', autoCheck: false, lastCheck: null, lastResult: null },
+    // v0.7.0: окно анализа, дней (0 — все события в памяти)
+    retention: { windowDays: DEFAULT_WINDOW_DAYS },
     meta: { createdAt: new Date().toISOString() },
   };
 }
@@ -79,6 +100,7 @@ function mergeDefaults(d) {
   merged.connectors = { ...base.connectors, ...(d.connectors || {}) };
   merged.security = { ...base.security, ...(d.security || {}) };
   merged.update = { ...base.update, ...(d.update || {}) };
+  merged.retention = { ...base.retention, ...(d.retention || {}) };
   for (const k of Object.keys(base.connectors)) merged.connectors[k] = { ...base.connectors[k], ...((d.connectors || {})[k] || {}) };
   return merged;
 }
@@ -98,6 +120,21 @@ function loadSqlite() {
     process.emitWarning = orig;
   }
   return sqliteModule;
+}
+
+/** Страница событий из массива в памяти (тот же контракт, что SqliteStore.eventsPage). */
+function memoryPage(events, { from, to, before, limit = 1000 } = {}) {
+  const out = [];
+  for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
+    const e = events[i];
+    const ts = String(e.ts || '');
+    if (from && ts < from) continue;
+    if (to && ts >= to) continue;
+    if (before && (ts > before.ts || (ts === before.ts && String(e.id) >= before.id))) continue;
+    out.push(e);
+  }
+  out.sort((a, b) => String(b.ts).localeCompare(String(a.ts)) || String(b.id).localeCompare(String(a.id)));
+  return out;
 }
 
 // =====================================================================
@@ -132,15 +169,22 @@ class JsonStore {
   replace(data) { this.data = { ...emptyData(), ...data }; this.save(); }
 
   clear() {
-    const { policy, connectors, audit, users, security, update } = this.data;
+    const keep = Object.fromEntries(SETTINGS_KEYS.map((k) => [k, this.data[k]]));
     this.data = emptyData();
-    Object.assign(this.data, { policy, connectors, audit, users, security, update });
+    Object.assign(this.data, keep);
     this.save();
   }
 
   loadAnalysis() { return new Map(); }
   saveAnalysis() {}
-  info() { return { backend: this.backend, file: this.file, sizeBytes: fs.existsSync(this.file) ? fs.statSync(this.file).size : 0, encryption: this.encryptionInfo() }; }
+  getAnalysis() { return new Map(); }
+  // Окно анализа в JSON-режиме не применяется (запасной режим): все события в памяти
+  hasEvent(id) { return (this.data.events || []).some((e) => e.id === id); }
+  allEvents() { return this.data.events || []; }
+  eventsPage(q) { return memoryPage(this.data.events || [], q); }
+  setWindow(days) { this.data.retention = { ...this.data.retention, windowDays: days }; this.save(); return this.windowInfo(); }
+  windowInfo() { return { supported: false, windowDays: 0, cutoff: null, inMemory: (this.data.events || []).length, archived: 0, total: (this.data.events || []).length }; }
+  info() { return { backend: this.backend, file: this.file, sizeBytes: fs.existsSync(this.file) ? fs.statSync(this.file).size : 0, encryption: this.encryptionInfo(), window: this.windowInfo() }; }
   encryptionInfo() { return { supported: false, enabled: false }; }
   enableEncryption() { throw new Error('Шифрование доступно только для хранилища SQLite (JSON-режим — запасной)'); }
   disableEncryption() { throw new Error('Хранилище не зашифровано'); }
@@ -260,11 +304,23 @@ class SqliteStore {
       try { plain = oldCipher ? oldCipher.dec(r.json) : r.json; } catch (_) { continue; }
       up.run(this._enc(plain), r.event_id);
     }
-    this.db.exec('DELETE FROM events');
-    this._ids = new Set();
-    this._insertEvents(this.data.events || []);
+    // События перешифровываются в самой таблице постранично — в памяти может быть только окно анализа
+    const page = this.db.prepare('SELECT rowid AS r, id, json FROM events WHERE rowid > ? ORDER BY rowid LIMIT 2000');
+    const upEv = this.db.prepare('UPDATE events SET user = ?, channel = ?, json = ? WHERE rowid = ?');
+    for (let last = 0; ;) {
+      const rows = page.all(last);
+      if (!rows.length) break;
+      for (const r of rows) {
+        last = r.r;
+        let plain;
+        try { plain = oldCipher ? oldCipher.dec(r.json) : r.json; } catch (_) { continue; }
+        let e = {};
+        try { e = JSON.parse(plain); } catch (_) { /* оставляем как есть */ }
+        const c = this.cipher;
+        upEv.run(c ? c.token(String(e.user || '')) : String(e.user || ''), c ? '' : String(e.channel || ''), this._enc(plain), r.r);
+      }
+    }
     this._writeKv(true);
-    this._eventsRef = this.data.events;
   }
 
   /** Убрать открытые данные из свободных страниц и WAL. */
@@ -347,13 +403,91 @@ class SqliteStore {
       if (META_KEYS.has(row.key)) continue;
       try { const v = this._dec(row.value); d[row.key] = JSON.parse(v); this._kvHash.set(row.key, fnv1a(v) + ':' + v.length); } catch (_) { /* битый ключ — берём умолчание */ }
     }
-    d.events = [];
-    for (const row of this.db.prepare('SELECT id, json FROM events ORDER BY ts, rowid').all()) {
-      try { d.events.push(JSON.parse(this._dec(row.json))); this._ids.add(row.id); } catch (_) { /* пропускаем */ }
-    }
-    this._eventsRef = d.events;
     delete d.schemaVersion;
-    return mergeDefaults(d);
+    const data = mergeDefaults(d);
+    this._ids = new Set(this.db.prepare('SELECT id FROM events').all().map((r) => r.id));
+    this.cutoff = windowCutoff(this._maxTs(), this._windowDays(data));
+    data.events = this._readEvents(this.cutoff);
+    this.archived = this.cutoff ? Number(this.db.prepare('SELECT COUNT(*) AS n FROM events WHERE ts < ?').get(this.cutoff).n) : 0;
+    this._eventsRef = data.events;
+    return data;
+  }
+
+  // ---------------------------------------------------------------- окно анализа (v0.7.0)
+  _windowDays(data = this.data) {
+    const w = Number(((data || {}).retention || {}).windowDays) || 0;
+    return w > 0 ? Math.max(MIN_WINDOW_DAYS, w) : 0;
+  }
+
+  _maxTs() { return (this.db.prepare('SELECT MAX(ts) AS m FROM events').get() || {}).m || null; }
+
+  _readEvents(cutoff) {
+    const rows = cutoff ? this.db.prepare('SELECT json FROM events WHERE ts >= ? ORDER BY ts, rowid').all(cutoff)
+      : this.db.prepare('SELECT json FROM events ORDER BY ts, rowid').all();
+    const out = [];
+    for (const row of rows) { try { out.push(JSON.parse(this._dec(row.json))); } catch (_) { /* пропускаем */ } }
+    return out;
+  }
+
+  /** Убрать из памяти события старше окна (на месте — ссылка на массив сохраняется). Возвращает число ушедших в архив. */
+  _applyWindow() {
+    const cutoff = windowCutoff(this._maxTs(), this._windowDays());
+    this.cutoff = cutoff;
+    const ev = this.data.events;
+    let moved = 0;
+    if (cutoff && ev.length) {
+      let j = 0;
+      for (let i = 0; i < ev.length; i++) { if (String(ev[i].ts || '') >= cutoff) ev[j++] = ev[i]; else moved++; }
+      ev.length = j;
+    }
+    this.archived = cutoff ? Number(this.db.prepare('SELECT COUNT(*) AS n FROM events WHERE ts < ?').get(cutoff).n) : 0;
+    return moved;
+  }
+
+  /** Изменить окно анализа: события перечитываются из БД (расширение окна подгружает архив). */
+  setWindow(days) {
+    if (this.locked) throw new Error('Хранилище заперто');
+    const w = Number(days) || 0;
+    if (w < 0 || (w > 0 && w < MIN_WINDOW_DAYS)) throw new Error(`Окно анализа: 0 (все события) или не меньше ${MIN_WINDOW_DAYS} дней`);
+    this.data.retention = { ...this.data.retention, windowDays: w };
+    this._tx(() => this._writeKv(false));
+    const cutoff = windowCutoff(this._maxTs(), this._windowDays());
+    const fresh = this._readEvents(cutoff);
+    const ev = this.data.events;
+    ev.length = 0;
+    for (const e of fresh) ev.push(e);
+    this.cutoff = cutoff;
+    this.archived = cutoff ? Number(this.db.prepare('SELECT COUNT(*) AS n FROM events WHERE ts < ?').get(cutoff).n) : 0;
+    return this.windowInfo();
+  }
+
+  windowInfo() {
+    return { supported: true, windowDays: this._windowDays(), cutoff: this.cutoff || null, inMemory: (this.data.events || []).length, archived: this.archived || 0,
+      total: this._ids.size, newestTs: this._maxTs() };
+  }
+
+  hasEvent(id) { return this._ids.has(String(id)); }
+
+  /** Все события из БД (резервная копия). */
+  allEvents() { return this.locked ? [] : this._readEvents(null); }
+
+  /**
+   * Страница событий (новые → старые) за [from, to) с курсором before = {ts, id}. Читает и архив.
+   * from/to — строки ISO/YYYY-MM-DD (сравнение строк, как и индекс по ts).
+   */
+  eventsPage({ from, to, before, limit = 1000 } = {}) {
+    if (this.locked) return [];
+    const where = [];
+    const args = [];
+    if (from) { where.push('ts >= ?'); args.push(String(from)); }
+    if (to) { where.push('ts < ?'); args.push(String(to)); }
+    if (before) { where.push('(ts < ? OR (ts = ? AND id < ?))'); args.push(String(before.ts), String(before.ts), String(before.id)); }
+    const sql = `SELECT id, json FROM events${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY ts DESC, id DESC LIMIT ?`;
+    const out = [];
+    for (const row of this.db.prepare(sql).all(...args, Math.max(1, Math.min(5000, limit)))) {
+      try { const e = JSON.parse(this._dec(row.json)); e.id = e.id || row.id; out.push(e); } catch (_) { /* пропускаем */ }
+    }
+    return out;
   }
 
   _writeKv(force) {
@@ -395,32 +529,51 @@ class SqliteStore {
       this._writeKv(true);
     });
     this._eventsRef = this.data.events;
+    this._applyWindow();
   }
 
   save() {
     if (this.locked) throw new Error('Хранилище заперто — введите пароль восстановления');
     this.data.meta = { ...(this.data.meta || {}), updatedAt: new Date().toISOString() };
-    if (this.data.events !== this._eventsRef) return this._writeAll(); // массив событий заменён целиком
+    // Массив событий могли заменить целиком — дописываем новые, но таблицу не перезаписываем (там архив)
+    this._eventsRef = this.data.events;
+    let added = 0;
     this._tx(() => {
-      this._insertEvents(this.data.events);
+      added = this._insertEvents(this.data.events);
       this._writeKv(false);
     });
+    if (added) this._applyWindow();
   }
 
-  replace(data) { this.data = { ...emptyData(), ...data }; this._writeAll(); }
+  /** Полная замена данных (демо, восстановление из копии): единственный путь, перезаписывающий таблицу событий. */
+  replace(data) { this.data = mergeDefaults({ ...emptyData(), ...data, events: [...((data && data.events) || [])] }); this._writeAll(); }
 
   clear() {
-    const { policy, connectors, audit, users, security, update } = this.data;
+    const keep = Object.fromEntries(SETTINGS_KEYS.map((k) => [k, this.data[k]]));
     this.data = emptyData();
-    Object.assign(this.data, { policy, connectors, audit, users, security, update });
+    Object.assign(this.data, keep);
     this._writeAll();
   }
 
-  /** Кеш анализа событий для данной подписи политики/справочников. */
+  /** Кеш анализа событий для данной подписи политики/справочников (только события в окне анализа). */
   loadAnalysis(sig) {
     const m = new Map();
-    for (const row of this.db.prepare('SELECT event_id, json FROM analysis WHERE sig = ?').all(sig)) {
+    const rows = this.cutoff
+      ? this.db.prepare('SELECT a.event_id, a.json FROM analysis a JOIN events e ON e.id = a.event_id WHERE a.sig = ? AND e.ts >= ?').all(sig, this.cutoff)
+      : this.db.prepare('SELECT event_id, json FROM analysis WHERE sig = ?').all(sig);
+    for (const row of rows) {
       try { m.set(row.event_id, JSON.parse(this._dec(row.json))); } catch (_) { /* пересчитается */ }
+    }
+    return m;
+  }
+
+  /** Кеш анализа для заданных событий (архив в «Хронологии»). */
+  getAnalysis(sig, ids) {
+    const m = new Map();
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      const rows = this.db.prepare(`SELECT event_id, json FROM analysis WHERE sig = ? AND event_id IN (${part.map(() => '?').join(',')})`).all(sig, ...part);
+      for (const row of rows) { try { m.set(row.event_id, JSON.parse(this._dec(row.json))); } catch (_) { /* пересчитается */ } }
     }
     return m;
   }
@@ -438,7 +591,7 @@ class SqliteStore {
     let size = 0;
     for (const f of [this.file, this.file + '-wal']) if (fs.existsSync(f)) size += fs.statSync(f).size;
     const cached = this.db.prepare('SELECT COUNT(*) AS n FROM analysis').get().n;
-    return { backend: this.backend, file: this.file, sizeBytes: size, cachedAnalyses: Number(cached), migratedFrom: this.migratedFrom, encryption: this.encryptionInfo() };
+    return { backend: this.backend, file: this.file, sizeBytes: size, cachedAnalyses: Number(cached), migratedFrom: this.migratedFrom, encryption: this.encryptionInfo(), window: this.windowInfo() };
   }
 
   close() { try { this.db.close(); } catch (_) { /* уже закрыта */ } }
@@ -465,4 +618,4 @@ function openStore(dir, { backend, protector } = {}) {
 }
 
 // Обратная совместимость: new Store(dir) — JSON-хранилище
-module.exports = { openStore, JsonStore, SqliteStore, Store: JsonStore, emptyData, loadSqlite, shred };
+module.exports = { windowCutoff, SETTINGS_KEYS, DEFAULT_WINDOW_DAYS, MIN_WINDOW_DAYS, openStore, JsonStore, SqliteStore, Store: JsonStore, emptyData, loadSqlite, shred };

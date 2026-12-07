@@ -193,6 +193,18 @@ async function runSmokeTest() {
       result.ocrStack = String((e && e.stack) || '').slice(0, 1500);
       result.errors.push('OCR failed');
     }
+    // v0.7.0: окно анализа + архив SQLite, хронология по архиву с проверкой правилами, выгрузка XLSX с круговым чтением
+    try {
+      const old = [1, 2, 3].map((i) => ({ id: 'SMOKE-OLD-' + i, ts: `2024-03-0${i}T10:00:00`, user: 'ivanov', channel: 'email', action: 'send', from: 'ivanov@watchco.by', to: ['sales@konkurent-plus.by'], subject: 'Прайс-лист конфиденциально ' + i }));
+      const imp = await api.importFiles({ files: [{ name: 'old-events.json', base64: Buffer.from(JSON.stringify(old), 'utf8').toString('base64') }] });
+      const win = api.saveRetention({ windowDays: 365 });
+      const tl = api.queryEvents({ to: '2024-12-31', limit: 10 });
+      const x = api.exportTable({ kind: 'incidents', format: 'xlsx' });
+      const rows = require('../core/onec').readXlsxRows(Buffer.from(x.base64, 'base64'));
+      result.window = `added=${imp.added} days=${win.windowDays} inMemory=${win.inMemory} archived=${win.archived} timeline=${tl.items.length}/${tl.items.filter((e) => e.archived).length}arch/${tl.items.filter((e) => e.incidents.length).length}inc xlsx=${x.rows}rows/${rows.length - 1}read`;
+      if (win.archived !== 3 || tl.items.length !== 3 || !tl.items.every((e) => e.archived && e.incidents.length) || rows.length - 1 !== x.rows || !x.rows) result.errors.push('window/export smoke: ' + result.window);
+      api.saveRetention({ windowDays: 0 });
+    } catch (e) { result.window = 'FAIL: ' + e.message; result.errors.push('window/export smoke: ' + e.message); }
     // v0.6.0: шифрование хранилища с ключом под DPAPI, роли и вход, проверка обновления из папки
     await smokeSecurity(result);
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -204,7 +216,7 @@ async function runSmokeTest() {
     await w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(1500);
-    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'connectors', 'audit', 'admin', 'help']) {
+    for (const v of ['dashboard', 'incidents', 'risks', 'timeline', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'connectors', 'audit', 'admin', 'help']) {
       await w.webContents.executeJavaScript(`document.querySelector('[data-view="${v}"]').click()`);
       await wait(700);
       const info = await w.webContents.executeJavaScript(`({ len: document.getElementById('view').innerHTML.length, err: document.getElementById('view').innerHTML.includes('<h2>Ошибка</h2>') })`);
@@ -247,10 +259,12 @@ app.whenReady().then(() => {
   ipcMain.handle('api', async (_e, method, arg, token) => api.dispatch(method, arg || {}, token));
 
   // Сохранение файлов (отчёт, резервная копия, помеченные копии документов)
-  ipcMain.handle('saveFile', async (_e, { filename, content }) => {
+  // base64: true — двоичный файл (XLSX), content передаётся в base64
+  ipcMain.handle('saveFile', async (_e, { filename, content, base64 }) => {
     const r = await dialog.showSaveDialog(win, { defaultPath: filename });
     if (r.canceled || !r.filePath) return { canceled: true };
-    require('fs').writeFileSync(r.filePath, content, 'utf8');
+    if (base64) require('fs').writeFileSync(r.filePath, Buffer.from(String(content), 'base64'));
+    else require('fs').writeFileSync(r.filePath, content, 'utf8');
     return { path: r.filePath };
   });
   ipcMain.handle('openPath', async (_e, p) => shell.showItemInFolder(p));

@@ -5,7 +5,8 @@
  *  - в браузерном режиме разработки через HTTP (dev/server.js → POST /api/<method>).
  * Все методы принимают один аргумент-объект и возвращают JSON-сериализуемый результат.
  */
-const { openStore } = require('./store');
+const { openStore, SETTINGS_KEYS } = require('./store');
+const tabular = require('./tabular');
 const engine = require('./engine');
 const { importFiles } = require('./importers');
 const { generateDemo } = require('./demo');
@@ -32,6 +33,37 @@ const secure = require('./secure');
 const { Updater, SOURCES: UPDATE_SOURCES } = require('./updater');
 const APP_VERSION = require('../../package.json').version;
 
+/** Следующий день для включительной границы «по» (YYYY-MM-DD → YYYY-MM-DD). */
+function nextDay(s) {
+  const day = String(s).slice(0, 10);
+  const t = new Date(day + 'T00:00:00Z').getTime();
+  return Number.isFinite(t) ? new Date(t + 86400e3).toISOString().slice(0, 10) : null;
+}
+
+const SEV_ORDER = { low: 1, medium: 2, high: 3, critical: 4 };
+
+/** Строка поиска по событию (тема, текст, адреса, ресурс, имена вложений). */
+function eventHaystack(ev) {
+  return [ev.subject, ev.text, ev.from, ...(Array.isArray(ev.to) ? ev.to : [ev.to]), ev.url, ev.path, ev.device, ev.host, ev.user,
+    ...(ev.attachments || []).map((a) => a && a.name)].filter(Boolean).join(' \n ').toLowerCase();
+}
+
+/** Краткое представление события для «Хронологии» (без полных текстов вложений). */
+function eventSummary(ev, res, incidents, archived) {
+  const to = Array.isArray(ev.to) ? ev.to : ev.to ? [ev.to] : [];
+  const maxSeverity = incidents.reduce((m, i) => ((SEV_ORDER[i.severity] || 0) > (SEV_ORDER[m] || 0) ? i.severity : m), null);
+  return {
+    id: ev.id, ts: ev.ts, user: ev.user, channel: ev.channel, action: ev.action, from: ev.from, to: to.slice(0, 10), toCount: to.length,
+    subject: ev.subject ? String(ev.subject).slice(0, 300) : undefined, text: ev.text ? String(ev.text).slice(0, 600) : undefined,
+    url: ev.url, path: ev.path, device: ev.device, host: ev.host, files: ev.files, bytes: ev.bytes, pages: ev.pages,
+    attachments: (ev.attachments || []).slice(0, 10).map((a) => ({ name: a.name, size: a.size, encrypted: a.encrypted || undefined, ocr: a.ocr || undefined })),
+    inbound: !!res.inbound, external: !!res.outbound, afterHours: !!res.afterHours,
+    recipients: (res.recipients || []).slice(0, 10).map((r) => ({ addr: r.addr, kind: r.kind, competitor: r.competitor })),
+    incidents: incidents.map((i) => ({ id: i.id, rule: i.rule, title: i.title, severity: i.severity, status: i.status })),
+    maxSeverity, archived,
+  };
+}
+
 /** Учётная запись Windows текущего процесса: «DOMAIN\user» (или просто имя). */
 function currentOsAccount() {
   let u = '';
@@ -51,6 +83,8 @@ const plainSecrets = {
 const AUDITED = {
   loadDemo: () => 'Загружены демо-данные',
   clearData: () => 'Данные очищены',
+  saveRetention: (a) => `Окно анализа: ${Number(a.windowDays) ? a.windowDays + ' дн.' : 'все события'}`,
+  exportTable: (a, r) => `Выгрузка «${a.kind}» (${String(a.format || 'xlsx').toUpperCase()}): ${r.rows} строк`,
   setStatus: (a) => `Вердикт ${a.id}: ${a.status}${a.comment ? ' — ' + String(a.comment).slice(0, 120) : ''}`,
   setEmployeeStatus: (a) => `Статус сотрудника ${a.login}: ${a.status}`,
   savePolicy: () => 'Политики изменены',
@@ -139,6 +173,11 @@ function createApi(dataDir, options = {}) {
       const sig = engine.analysisSignature(store.data);
       if (acache.sig !== sig) { acache.sig = sig; acache.map = store.loadAnalysis(sig); acache.dirty = new Map(); }
       cache = engine.run(store.data, { cache: acache });
+      // События, ушедшие в архив (окно анализа), не держим в кеше памяти — их анализ остаётся в БД
+      if (acache.map.size > store.data.events.length + 2000) {
+        const live = new Set(store.data.events.map((e) => e.id));
+        for (const k of acache.map.keys()) if (!live.has(k)) acache.map.delete(k);
+      }
       if (acache.dirty.size) {
         try { store.saveAnalysis(acache.sig, acache.dirty); } catch (e) { console.error('Кеш анализа не сохранён:', e.message); }
         acache.dirty = new Map();
@@ -148,11 +187,75 @@ function createApi(dataDir, options = {}) {
   };
   const d = () => store.data;
 
+  const SEV_RU = { critical: 'Критический', high: 'Высокий', medium: 'Средний', low: 'Низкий', none: '—' };
+  const STATUS_RU = { new: 'Новый', in_review: 'На проверке', confirmed: 'Подтверждён', false_positive: 'Ложное срабатывание' };
+  const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
+  const EMP_RU = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
+  const empOf = (login) => d().employees.find((e) => e.login === login) || {};
+
+  /** Таблица для выгрузки (tabular.js). */
+  function buildTable(kind, f) {
+    if (kind === 'incidents') {
+      const items = api.listIncidents({ ...f, limit: 1e7 }).items;
+      return { name: 'Инциденты', columns: [
+        { key: 'ts', title: 'Время', width: 17 }, { key: 'user', title: 'Логин', width: 12 }, { key: 'name', title: 'Сотрудник', width: 24 },
+        { key: 'department', title: 'Отдел', width: 16 }, { key: 'channel', title: 'Канал', width: 10 }, { key: 'rule', title: 'Правило', width: 20 },
+        { key: 'title', title: 'Инцидент', width: 40 }, { key: 'details', title: 'Детали', width: 60 }, { key: 'severity', title: 'Уровень', width: 12 },
+        { key: 'status', title: 'Статус', width: 16 }, { key: 'comment', title: 'Комментарий', width: 30 }, { key: 'categories', title: 'Категории', width: 30 }, { key: 'id', title: 'ID', width: 10 }],
+      rows: items.map((i) => ({ ...i, name: empOf(i.user).name, department: empOf(i.user).department, channel: CH_RU[i.channel] || i.channel, severity: SEV_RU[i.severity], status: STATUS_RU[i.status] })) };
+    }
+    if (kind === 'risks') {
+      return { name: 'Риски сотрудников', columns: [
+        { key: 'user', title: 'Логин', width: 12 }, { key: 'name', title: 'Сотрудник', width: 24 }, { key: 'department', title: 'Отдел', width: 16 },
+        { key: 'position', title: 'Должность', width: 22 }, { key: 'status', title: 'Статус', width: 14 }, { key: 'score', title: 'Риск', type: 'number', width: 7 },
+        { key: 'level', title: 'Уровень', width: 12 }, { key: 'incidents', title: 'Инцидентов', type: 'number', width: 10 }, { key: 'findings', title: 'Паттернов', type: 'number', width: 10 },
+        { key: 'anomalies', title: 'Аномалий', type: 'number', width: 10 }, { key: 'groups', title: 'Группы риска', width: 40 }, { key: 'factors', title: 'Основные факторы', width: 80 }],
+      rows: api.listRisks().filter((r) => !f.minScore || r.score >= Number(f.minScore)).map((r) => ({ ...r, status: EMP_RU[r.status] || r.status, level: SEV_RU[r.level],
+        groups: (r.riskGroups || []).map((g) => `${g.name} (${g.weight})`).join('; '),
+        factors: (r.topFactors || []).map((x) => `${x.text}${x.count > 1 ? ' ×' + x.count : ''}`).join('; ') })) };
+    }
+    if (kind === 'findings') {
+      return { name: 'Сговоры и КИ', columns: [
+        { key: 'type', title: 'Тип', width: 16 }, { key: 'title', title: 'Находка', width: 44 }, { key: 'users', title: 'Сотрудники', width: 24 },
+        { key: 'details', title: 'Детали', width: 80 }, { key: 'severity', title: 'Уровень', width: 12 }, { key: 'status', title: 'Статус', width: 16 },
+        { key: 'comment', title: 'Комментарий', width: 30 }, { key: 'id', title: 'ID', width: 10 }],
+      rows: result().findings.map((x) => ({ ...x, severity: SEV_RU[x.severity], status: STATUS_RU[x.status] })) };
+    }
+    if (kind === 'anomalies') {
+      return { name: 'Поведение', columns: [
+        { key: 'day', title: 'День', width: 11 }, { key: 'user', title: 'Логин', width: 12 }, { key: 'name', title: 'Сотрудник', width: 24 },
+        { key: 'type', title: 'Вид', width: 10 }, { key: 'metricName', title: 'Метрика', width: 26 }, { key: 'value', title: 'Значение', type: 'number', width: 10 },
+        { key: 'baseline', title: 'Норма', type: 'number', width: 10 }, { key: 'severity', title: 'Уровень', width: 12 }, { key: 'title', title: 'Описание', width: 60 }],
+      rows: result().anomalies.filter((a) => !f.user || a.user === f.user).map((a) => ({ ...a, name: empOf(a.user).name, severity: SEV_RU[a.severity] })) };
+    }
+    if (kind === 'events') {
+      const rows = [];
+      let cursor = null;
+      do {
+        const r = api.queryEvents({ ...f, cursor, limit: 5000 });
+        rows.push(...r.items);
+        cursor = r.nextCursor;
+      } while (cursor && rows.length < 100000);
+      return { name: 'Хронология', columns: [
+        { key: 'ts', title: 'Время', width: 17 }, { key: 'user', title: 'Логин', width: 12 }, { key: 'name', title: 'Сотрудник', width: 22 },
+        { key: 'channel', title: 'Канал', width: 10 }, { key: 'action', title: 'Действие', width: 10 }, { key: 'direction', title: 'Направление', width: 12 },
+        { key: 'from', title: 'От', width: 24 }, { key: 'to', title: 'Кому', width: 30 }, { key: 'subject', title: 'Тема', width: 30 },
+        { key: 'target', title: 'Ресурс / файл / устройство', width: 34 }, { key: 'attachments', title: 'Вложения', width: 30 },
+        { key: 'bytes', title: 'Байт', type: 'number', width: 12 }, { key: 'incidentTitles', title: 'Инциденты', width: 44 }, { key: 'maxSeverity', title: 'Уровень', width: 12 },
+        { key: 'archivedRu', title: 'Архив', width: 7 }, { key: 'id', title: 'ID события', width: 12 }],
+      rows: rows.map((e) => ({ ...e, name: empOf(e.user).name, channel: CH_RU[e.channel] || e.channel, direction: e.inbound ? 'входящее' : e.external ? 'наружу' : '',
+        to: e.to, target: e.url || e.path || e.device || '', attachments: (e.attachments || []).map((a) => a.name),
+        incidentTitles: e.incidents.map((i) => i.title).join('; '), maxSeverity: SEV_RU[e.maxSeverity] || '', archivedRu: e.archived ? 'да' : '' })) };
+    }
+    throw new Error('Неизвестная таблица: ' + kind);
+  }
+
   const api = {
     getState() {
       const x = d();
       return {
         companyName: x.policy.companyName,
+        window: store.windowInfo ? store.windowInfo() : null,
         counts: { events: x.events.length, employees: x.employees.length, counterparties: x.counterparties.length, deals: x.deals.length, fingerprints: x.fingerprints.length, dbPrints: (x.dbPrints || []).length, watermarks: x.watermarks.length },
         dataFile: store.file,
         storage: store.info(),
@@ -161,7 +264,8 @@ function createApi(dataDir, options = {}) {
     },
 
     loadDemo() {
-      const keep = { connectors: d().connectors, audit: d().audit };
+      // Политика — демонстрационная; остальные настройки (пользователи, безопасность, обновления, окно) сохраняются
+      const keep = Object.fromEntries(SETTINGS_KEYS.filter((k) => k !== 'policy').map((k) => [k, d()[k]]));
       store.replace({ ...generateDemo(), ...keep });
       acache.sig = null; // события заменены целиком
       invalidate();
@@ -311,7 +415,8 @@ function createApi(dataDir, options = {}) {
       const x = d();
       const ids = new Set(x.events.map((e) => e.id));
       let added = 0;
-      for (const ev of res.events) if (!ids.has(ev.id)) { x.events.push(ev); ids.add(ev.id); added++; }
+      // store.hasEvent — и события архива (за пределами окна анализа), их нет в памяти
+      for (const ev of res.events) if (!ids.has(ev.id) && !store.hasEvent(ev.id)) { x.events.push(ev); ids.add(ev.id); added++; }
       // Справочники: ручные файлы — полная замена полей и статуса; 1С — дополнение (сопоставление по таб. номеру/e-mail/ФИО)
       const manualEmp = res.employees.filter((e) => !e._source);
       const oneCEmp = res.employees.filter((e) => e._source === '1c').map(({ _source, ...e }) => e);
@@ -527,7 +632,7 @@ function createApi(dataDir, options = {}) {
               const ev = parseEml(m.raw.toString('latin1'));
               if (!ev.id) delete ev.id;
               const n = normalizeEvent({ ...ev, source: 'imap', imapUid: m.uid });
-              if (!ids.has(n.id)) { fresh.push(n); ids.add(n.id); }
+              if (!ids.has(n.id) && !store.hasEvent(n.id)) { fresh.push(n); ids.add(n.id); }
             } catch (_) { result.errors++; }
             if (m.uid > (c.lastUid || 0)) c.lastUid = m.uid;
           }
@@ -626,6 +731,75 @@ function createApi(dataDir, options = {}) {
       return api.imapSync({}).catch((e) => ({ error: e.message }));
     },
 
+    // ---------- Окно анализа, хронология, выгрузки (v0.7.0) ----------
+    saveRetention({ windowDays } = {}) {
+      const info = store.setWindow(Number(windowDays) || 0);
+      acache.sig = null; // кеш перечитывается под новое окно
+      invalidate();
+      return info;
+    },
+
+    /**
+     * Хронология: события за период (новые → старые) из БД, включая архив за пределами окна анализа.
+     * Сотрудник определяется анализом (письма — по адресу), поэтому фильтр по сотруднику применяется после анализа:
+     * результаты берутся из кеша (память → таблица analysis), недостающие считаются на лету и сохраняются.
+     * Читается постранично (по 1000), не больше maxScan событий и ~8 с за вызов — дальше nextCursor.
+     */
+    queryEvents({ user, from, to, channel, q, onlyIncidents = false, limit = 200, cursor = null, maxScan = 200000 } = {}) {
+      result(); // актуальная подпись анализа и кеш окна
+      const sig = acache.sig;
+      const x = d();
+      const ctx = engine.buildContext(x);
+      const statusMap = x.incidentStatus || {};
+      const win = store.windowInfo ? store.windowInfo() : {};
+      const toExcl = to ? nextDay(String(to)) : null;
+      const qq = q ? String(q).toLowerCase().trim() : '';
+      const lim = Math.max(1, Math.min(5000, Number(limit) || 200));
+      const deadline = Date.now() + 8000;
+      const out = [];
+      let before = cursor && cursor.ts ? { ts: String(cursor.ts), id: String(cursor.id || '') } : null;
+      let scanned = 0;
+      let done = false;
+      while (out.length < lim) {
+        const page = store.eventsPage({ from: from ? String(from) : null, to: toExcl, before, limit: 1000 });
+        if (!page.length) { done = true; break; }
+        const missing = page.filter((e) => !acache.map.has(e.id)).map((e) => e.id);
+        const stored = missing.length ? store.getAnalysis(sig, missing) : new Map();
+        const fresh = new Map();
+        let stopped = false;
+        for (const raw of page) {
+          scanned++;
+          before = { ts: String(raw.ts || ''), id: String(raw.id) };
+          const hit = acache.map.get(raw.id) || stored.get(raw.id);
+          const { ev, res, entry } = engine.analyzeRaw(raw, ctx, x.policy, hit);
+          if (!hit && raw.id) fresh.set(raw.id, entry);
+          if (user && ev.user !== user) continue;
+          if (channel && ev.channel !== channel) continue;
+          const incs = engine.eventIncidents(ev, res, statusMap);
+          if (onlyIncidents && !incs.length) continue;
+          if (qq && !eventHaystack(ev).includes(qq)) continue;
+          out.push(eventSummary(ev, res, incs, !!(win.cutoff && String(ev.ts) < win.cutoff)));
+          if (out.length >= lim) { stopped = true; break; }
+        }
+        if (fresh.size) { try { store.saveAnalysis(sig, fresh); } catch (_) { /* кеш не обязателен */ } }
+        if (!stopped && page.length < 1000) { done = true; break; }
+        if (scanned >= maxScan || Date.now() > deadline) break;
+      }
+      return { items: out, nextCursor: done ? null : before, scanned, window: win };
+    },
+
+    /** Выгрузка таблицы в XLSX или CSV: incidents | risks | findings | anomalies | events. */
+    exportTable({ kind, format = 'xlsx', filter = {} } = {}) {
+      const t = buildTable(kind, filter || {});
+      const day = new Date().toISOString().slice(0, 10);
+      const base = `watchhub-${kind}-${day}`;
+      if (format === 'csv') {
+        return { filename: base + '.csv', base64: Buffer.from(tabular.makeCsv(t), 'utf8').toString('base64'), mime: 'text/csv;charset=utf-8', rows: t.rows.length };
+      }
+      if (format !== 'xlsx') throw new Error('Формат выгрузки: xlsx или csv');
+      return { filename: base + '.xlsx', base64: tabular.makeXlsx(t).toString('base64'), mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', rows: t.rows.length };
+    },
+
     exportReport() {
       return { html: buildReport(result(), d()), filename: 'watchhub-report-' + new Date().toISOString().slice(0, 10) + '.html' };
     },
@@ -639,6 +813,7 @@ function createApi(dataDir, options = {}) {
       if (enc.enabled && !password) throw new Error('Хранилище зашифровано — резервную копию можно выгрузить только под паролем');
       if (password) { const p = secure.passwordProblem(password); if (p) throw new Error('Пароль резервной копии: ' + p.toLowerCase()); }
       const { users, ...rest } = d();
+      rest.events = store.allEvents(); // все события, включая архив за пределами окна анализа
       const json = JSON.stringify({ ...rest, meta: { ...(rest.meta || {}), backupAt: new Date().toISOString(), appVersion } }, null, password ? 0 : 1);
       const day = new Date().toISOString().slice(0, 10);
       return password ? { json: secure.encryptBackup(json, password), filename: `watchhub-backup-${day}.whbak`, encrypted: true }
@@ -650,11 +825,12 @@ function createApi(dataDir, options = {}) {
       const body = text != null ? String(text) : Buffer.from(String(base64 || ''), 'base64').toString('utf8');
       const encrypted = body.includes('"format":"' + secure.BACKUP_FORMAT + '"') && body.includes('"encrypted":true');
       const data = secure.decodeBackup(body, password);
-      const keep = { users: d().users, security: d().security, update: d().update, audit: d().audit };
+      const keep = { users: d().users, security: d().security, update: d().update, audit: d().audit, retention: d().retention };
       store.replace({ ...data, ...keep });
       acache.sig = null;
       invalidate();
-      return { ok: true, events: store.data.events.length, employees: store.data.employees.length, encrypted };
+      const w = store.windowInfo ? store.windowInfo() : null;
+      return { ok: true, events: w ? w.total : store.data.events.length, employees: store.data.employees.length, encrypted };
     },
 
     // ---------- Вход, пользователи, роли (v0.6.0) ----------

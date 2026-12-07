@@ -15,7 +15,7 @@
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
-  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Методика и правовые аспекты' };
+  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', timeline: 'Хронология событий', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Методика и правовые аспекты' };
   // Право, нужное для пункта меню (остальные — «view»); сервер проверяет права сам, интерфейс лишь прячет недоступное
   const VIEW_PERMS = { data: 'data', connectors: 'connectors', audit: 'audit', admin: 'admin' };
   let me = null; // { login, name, role, roleLabel, perms, via } — текущий пользователь
@@ -128,6 +128,20 @@
     $$('[data-go]', root).forEach((x) => x.addEventListener('click', () => go(x.dataset.go)));
   }
 
+  /** Кнопки выгрузки таблицы (XLSX / CSV) — только при праве «report». */
+  const exportButtons = (kind) => (may('report') ? `<span class="row" style="gap:6px"><button class="btn sm" data-xport="${kind}" data-fmt="xlsx" title="Выгрузить в Excel">⇩ XLSX</button><button class="btn sm" data-xport="${kind}" data-fmt="csv" title="CSV: UTF-8, разделитель «;»">⇩ CSV</button></span>` : '');
+
+  function bindExport(filterFn, root = view) {
+    $$('[data-xport]', root).forEach((b) => b.addEventListener('click', async () => {
+      b.disabled = true;
+      try {
+        const r = await call('exportTable', { kind: b.dataset.xport, format: b.dataset.fmt, filter: filterFn ? filterFn() : {} });
+        const s = await API.save(r.filename, r.base64, r.mime, true);
+        if (s && !s.canceled) toast(`Выгружено строк: ${r.rows} → ${s.path || r.filename}`);
+      } catch (_) { /* ошибка уже показана */ } finally { b.disabled = false; }
+    }));
+  }
+
   // =====================================================================
   const incFilter = { severity: '', status: '', rule: '', q: '' };
   views.incidents = async () => {
@@ -140,7 +154,7 @@
         <select id="fStatus"><option value="">Все статусы</option>${Object.entries(STATUS_RU).map(([k, v]) => `<option value="${k}" ${incFilter.status === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
         <select id="fRule"><option value="">Все правила</option>${r.rules.sort().map((x) => `<option ${incFilter.rule === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <input id="fQ" placeholder="Поиск…" value="${esc(incFilter.q)}" style="width:240px">
-        <span class="spacer"></span><span class="muted">Найдено: ${r.total}${r.total > r.items.length ? ` (показано ${r.items.length})` : ''}</span>
+        <span class="spacer"></span><span class="muted">Найдено: ${r.total}${r.total > r.items.length ? ` (показано ${r.items.length})` : ''}</span>${exportButtons('incidents')}
       </div>
       <div class="card" style="padding:0"><table>
         <tr><th>Время</th><th>Сотрудник</th><th>Канал</th><th>Инцидент</th><th>Уровень</th><th>Статус</th></tr>
@@ -150,6 +164,7 @@
     const upd = () => { incFilter.severity = $('#fSev').value; incFilter.status = $('#fStatus').value; incFilter.rule = $('#fRule').value; incFilter.q = $('#fQ').value; go('incidents'); };
     ['#fSev', '#fStatus', '#fRule'].forEach((s) => $(s).addEventListener('change', upd));
     $('#fQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') upd(); });
+    bindExport(() => ({ ...incFilter }));
     bindCommon();
   };
 
@@ -217,13 +232,14 @@
     if (!st.counts.events) return emptyState();
     const list = await call('listRisks');
     view.innerHTML = `<div class="toolbar"><input id="rq" placeholder="Фильтр по имени/отделу…" style="width:280px"><span class="spacer"></span>
-      <span class="muted small">Риск 0–100 = взвешенная сумма инцидентов (с затуханием 30 дн.), паттернов сговора и поведенческих аномалий</span></div>
+      <span class="muted small">Риск 0–100 = взвешенная сумма инцидентов (с затуханием 30 дн.), паттернов сговора и поведенческих аномалий</span>${exportButtons('risks')}</div>
       <div class="card" style="padding:0"><table id="rt"><tr><th>Сотрудник</th><th>Отдел / должность</th><th style="width:170px">Риск</th><th>Группы риска</th><th>Сигналы</th></tr>
       ${list.map((r) => `<tr class="click" data-emp="${esc(r.user)}" data-s="${esc((r.name + ' ' + r.department + ' ' + r.user).toLowerCase())}"><td>${esc(r.name)}<div class="small muted">${esc(r.user)}${r.status !== 'active' ? ' • ' + (EMP_STATUS[r.status] || r.status) : ''}</div></td>
         <td>${esc(r.department)}<div class="small muted">${esc(r.position)}</div></td><td>${scoreBar(r.score)}</td>
         <td>${r.riskGroups.map((g) => `<span class="chip">${esc(g.name)}</span>`).join('')}</td>
         <td class="small muted">инц. ${r.incidents} • патт. ${r.findings} • аном. ${r.anomalies}</td></tr>`).join('')}</table></div>`;
     $('#rq').addEventListener('input', (e) => { const q = e.target.value.toLowerCase(); $$('#rt tr[data-s]').forEach((tr) => { tr.style.display = tr.dataset.s.includes(q) ? '' : 'none'; }); });
+    bindExport();
     bindCommon();
   };
 
@@ -231,7 +247,7 @@
     const r = await call('getEmployee', { login });
     const e = r.employee, risk = r.risk || { score: 0, riskGroups: [], topFactors: [] };
     openDrawer(`
-      <h2>${esc(e.name || login)} <span class="muted small">${esc(login)}</span></h2>
+      <h2>${esc(e.name || login)} <span class="muted small">${esc(login)}</span> <button class="btn sm" id="empTl" style="float:right">⌚ Хронология</button></h2>
       <div class="grid g2">
         <div>
           <div class="kv">
@@ -260,7 +276,103 @@
       <h3>Инциденты (${r.incidents.length})</h3>
       <table>${r.incidents.slice(0, 100).map((i) => `<tr class="click" data-inc="${i.id}"><td class="small muted">${fmtTs(i.ts)}</td><td>${esc(i.title)}</td><td>${sev(i.severity)}</td><td><span class="status ${i.status}">${STATUS_RU[i.status]}</span></td></tr>`).join('')}</table>`);
     bindCommon($('#drawerBody'));
+    $('#empTl').onclick = () => openTimeline(login);
     $('#empStatus').addEventListener('change', async (ev) => { await call('setEmployeeStatus', { login, status: ev.target.value }); toast('Статус сотрудника обновлён, риск пересчитан'); showEmployee(login); });
+  }
+
+  // =====================================================================
+  // Хронология: все события из окна анализа и архива SQLite, с фильтрами и постраничной подгрузкой
+  const tlFilter = { user: '', from: '', to: '', channel: '', q: '', onlyIncidents: false };
+  const fmtBytes = (b) => (b == null || b === '' ? '' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' МБ' : b >= 1024 ? Math.round(b / 1024) + ' КБ' : b + ' Б');
+  function eventLine(x) {
+    const parts = [];
+    if (x.channel === 'email' || x.channel === 'messenger') {
+      parts.push(`${x.inbound ? '← ' + esc(x.from || '') : '→ ' + esc((x.to || []).join(', '))}${x.toCount > (x.to || []).length ? ` и ещё ${x.toCount - x.to.length}` : ''}`);
+      if (x.subject) parts.push(`<b>${esc(x.subject)}</b>`);
+    } else {
+      const target = x.url || x.path || x.device || x.host;
+      if (x.action) parts.push(esc(x.action));
+      if (target) parts.push(`<span style="word-break:break-all">${esc(target)}</span>`);
+      if (x.files) parts.push(`${x.files} файл(ов)`);
+      if (x.pages) parts.push(`${x.pages} стр.`);
+    }
+    if (x.bytes) parts.push(fmtBytes(x.bytes));
+    if ((x.attachments || []).length) parts.push('📎 ' + x.attachments.map((a) => esc(a.name) + (a.encrypted ? ' 🔒' : '')).join(', '));
+    const flags = (x.recipients || []).filter((r) => ['competitor', 'personal'].includes(r.kind)).map((r) => `<span class="chip warn">${KIND_RU[r.kind]}</span>`);
+    return parts.join(' • ') + (flags.length ? ' ' + [...new Set(flags)].join('') : '') + (x.afterHours ? ' <span class="chip">нерабочее время</span>' : '');
+  }
+  const tlRow = (x) => `<tr class="click" data-ev="${esc(x.id)}"><td class="small muted" style="white-space:nowrap">${fmtTs(x.ts)}${x.archived ? '<div><span class="chip" title="Событие старше окна анализа: хранится в архиве, в текущих рисках не учитывается">архив</span></div>' : ''}</td>
+    <td><a data-emp="${esc(x.user)}">${esc(x.user)}</a></td><td>${CH_RU[x.channel] || esc(x.channel)}</td><td class="small">${eventLine(x)}</td>
+    <td>${x.incidents.map((i) => `<div>${sev(i.severity)} <span class="small">${esc(i.title)}</span></div>`).join('') || '<span class="muted small">—</span>'}</td></tr>`;
+
+  views.timeline = async () => {
+    const st = await call('getState');
+    if (!st.counts.events) return emptyState();
+    const emps = await call('listEmployees');
+    const w = st.window || {};
+    const f = tlFilter;
+    view.innerHTML = `<div class="toolbar" style="flex-wrap:wrap">
+        <select id="tUser"><option value="">Все сотрудники</option>${emps.slice().sort((a, b) => String(a.name || a.login).localeCompare(String(b.name || b.login), 'ru')).map((e) => `<option value="${esc(e.login)}" ${f.user === e.login ? 'selected' : ''}>${esc(e.name || e.login)} (${esc(e.login)})</option>`).join('')}</select>
+        <label class="small muted" style="margin:0">с <input type="date" id="tFrom" value="${esc(f.from)}"></label>
+        <label class="small muted" style="margin:0">по <input type="date" id="tTo" value="${esc(f.to)}"></label>
+        <select id="tCh"><option value="">Все каналы</option>${Object.entries(CH_RU).map(([k, v]) => `<option value="${k}" ${f.channel === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <input id="tQ" placeholder="Адрес, тема, файл, сайт…" value="${esc(f.q)}" style="width:220px">
+        <label class="check" style="margin:0"><input type="checkbox" id="tInc" ${f.onlyIncidents ? 'checked' : ''}> только с инцидентами</label>
+        <button class="btn primary sm" id="tGo">Показать</button>
+        <span class="spacer"></span>${exportButtons('events')}
+      </div>
+      <div class="small muted" style="margin:-4px 0 10px">Всего событий в базе: ${(w.total || st.counts.events).toLocaleString('ru-RU')}${w.archived ? ` • в окне анализа (${w.windowDays} дн., с ${esc(w.cutoff)}): ${w.inMemory.toLocaleString('ru-RU')} • в архиве: ${w.archived.toLocaleString('ru-RU')} — архивные события показываются здесь и проверяются правилами, но не влияют на текущие риски` : ''}. Сначала новые.</div>
+      <div class="card" style="padding:0"><table id="tTable"><tr><th style="width:120px">Время</th><th>Сотрудник</th><th>Канал</th><th>Событие</th><th style="width:300px">Инциденты</th></tr></table></div>
+      <div class="row" style="margin-top:10px;gap:12px"><button class="btn" id="tMore" style="display:none">Показать ещё</button><span id="tInfo" class="small muted"></span></div>`;
+    const read = () => { f.user = $('#tUser').value; f.from = $('#tFrom').value; f.to = $('#tTo').value; f.channel = $('#tCh').value; f.q = $('#tQ').value.trim(); f.onlyIncidents = $('#tInc').checked; };
+    const items = new Map();
+    let cursor = null, shown = 0, seq = 0;
+    const load = async (reset) => {
+      if (reset) { cursor = null; shown = 0; items.clear(); $$('#tTable tr[data-ev]').forEach((tr) => tr.remove()); }
+      const my = ++seq; // ответ на устаревший запрос (фильтр успели сменить) отбрасывается
+      $('#tMore').disabled = true; $('#tInfo').textContent = 'Поиск…';
+      try {
+        const r = await call('queryEvents', { ...f, limit: 200, cursor });
+        if (my !== seq || current !== 'timeline' || !$('#tTable')) return;
+        r.items.forEach((x) => items.set(x.id, x));
+        $('#tTable').insertAdjacentHTML('beforeend', r.items.map(tlRow).join(''));
+        bindCommon($('#tTable'));
+        $$('#tTable tr[data-ev]:not([data-b])').forEach((tr) => { tr.dataset.b = '1'; tr.addEventListener('click', () => showEvent(items.get(tr.dataset.ev))); });
+        shown += r.items.length; cursor = r.nextCursor;
+        $('#tMore').style.display = cursor ? '' : 'none';
+        $('#tInfo').textContent = shown ? `Показано: ${shown}${cursor ? ' (есть ещё)' : ''}` : 'Ничего не найдено';
+        if (!shown) $('#tTable').insertAdjacentHTML('beforeend', '<tr data-ev=""><td colspan="5" class="muted">Нет событий по заданным условиям</td></tr>');
+      } catch (_) { if (my === seq && $('#tInfo')) $('#tInfo').textContent = ''; } finally { if (my === seq && $('#tMore')) $('#tMore').disabled = false; }
+    };
+    $('#tGo').onclick = () => { read(); load(true); };
+    $('#tQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { read(); load(true); } });
+    ['#tUser', '#tCh', '#tInc'].forEach((s) => $(s).addEventListener('change', () => { read(); load(true); }));
+    $('#tMore').onclick = () => load(false);
+    bindExport(() => { read(); return { ...f }; });
+    await load(true);
+  };
+
+  function showEvent(x) {
+    if (!x) return;
+    const kv = [['Время', fmtTs(x.ts)], ['Сотрудник', x.user], ['Канал', CH_RU[x.channel] || x.channel], ['Действие', x.action], ['Направление', x.inbound ? 'входящее' : x.external ? 'внешнее' : 'внутреннее'],
+      ['От', x.from], ['Кому', (x.to || []).join(', ') + (x.toCount > (x.to || []).length ? ` и ещё ${x.toCount - x.to.length}` : '')], ['Тема', x.subject], ['Адрес', x.url], ['Путь', x.path], ['Устройство', x.device], ['Компьютер', x.host],
+      ['Файлов', x.files], ['Страниц', x.pages], ['Объём', fmtBytes(x.bytes)], ['ID события', x.id]].filter(([, v]) => v !== undefined && v !== null && v !== '');
+    openDrawer(`<h2>Событие ${x.archived ? '<span class="chip">архив</span>' : ''}</h2>
+      ${x.archived ? '<div class="banner small">Событие старше окна анализа. Оно проверено правилами для хронологии, но не учитывается в рисках, графе и поведенческой аналитике. Расширить окно можно в «Данные → Окно анализа».</div>' : ''}
+      <div class="kv">${kv.map(([k, v]) => `<div>${k}</div><div style="word-break:break-all">${esc(v)}</div>`).join('')}</div>
+      ${(x.recipients || []).length ? `<h3>Получатели</h3>${x.recipients.map((r) => `<div class="small">${esc(r.addr)} <span class="chip ${['competitor', 'personal'].includes(r.kind) ? 'warn' : ''}">${KIND_RU[r.kind] || esc(r.kind)}</span>${r.competitor ? ' ' + esc(r.competitor) : ''}</div>`).join('')}` : ''}
+      ${(x.attachments || []).length ? `<h3>Вложения</h3>${x.attachments.map((a) => `<div class="small">${esc(a.name)} ${a.size ? '• ' + fmtBytes(a.size) : ''}${a.encrypted ? ' <span class="chip warn">зашифровано</span>' : ''}${a.ocr ? ' <span class="chip">OCR</span>' : ''}</div>`).join('')}` : ''}
+      ${x.text ? `<h3>Текст</h3><div class="small" style="white-space:pre-wrap;max-height:240px;overflow:auto">${esc(x.text)}</div>` : ''}
+      <h3>Инциденты (${x.incidents.length})</h3>
+      ${x.incidents.map((i) => `<div class="list-item ${x.archived ? '' : 'click'}" ${x.archived ? '' : `data-inc="${esc(i.id)}"`}>${sev(i.severity)} <b>${esc(i.title)}</b> <span class="small muted">${esc(i.rule)}</span>${x.archived ? '' : ` <span class="status ${i.status}">${STATUS_RU[i.status] || ''}</span>`}</div>`).join('') || '<div class="muted small">Нет</div>'}
+      <p><button class="btn sm" id="evUser">Хронология сотрудника ${esc(x.user)}</button></p>`);
+    bindCommon($('#drawerBody'));
+    $('#evUser').onclick = () => openTimeline(x.user);
+  }
+  function openTimeline(user) {
+    Object.assign(tlFilter, { user, from: '', to: '', channel: '', q: '', onlyIncidents: false });
+    closeDrawer();
+    go('timeline');
   }
 
   // =====================================================================
@@ -291,7 +403,7 @@
     if (!st.counts.events) return emptyState();
     const r = await call('listFindings');
     const TYPES = FINDING_TYPES;
-    view.innerHTML = `
+    view.innerHTML = `<div class="toolbar"><span class="muted small">Паттернов: ${r.findings.length}, групп риска: ${r.groups.length}</span><span class="spacer"></span>${exportButtons('findings')}</div>
       <div class="card"><h3>Группы риска (сообщества графа риска, Louvain)</h3>
         ${r.groups.length ? r.groups.map((g) => `<div class="list-item"><b>${g.id}</b> — ${g.members.map((m) => `<a data-emp="${esc(m)}">${esc(m)}</a>`).join(', ')}${(g.external || []).length ? ` <span class="small">+ внешние: ${g.external.map(esc).join(', ')}</span>` : ''}
           <div class="muted small">${g.findings} сигналов: ${g.types.map((t) => TYPES[t] || t).join(', ')}${(g.departments || []).length ? ' • отделы: ' + g.departments.map(esc).join(', ') : ''}${g.weight ? ' • вес ' + g.weight : ''}</div></div>`).join('') : '<div class="muted small">Групп не выявлено</div>'}</div>
@@ -311,6 +423,7 @@
         <b>Концентрация сделок / переплата</b> — признаки откатов в закупках.<br>
         <b>Дробление закупки</b> — несколько закупок у одного поставщика в коротком окне, каждая ниже порога тендера (и близко к нему), а в сумме — выше. Порог и окно — в «Политиках».<br>
         <b>Группы риска</b> — сообщества (алгоритм Louvain) в «графе риска»: сотрудники и внешние контакты, связанные находками; крупная компонента делится на плотные подгруппы.</div></div>`;
+    bindExport();
     bindCommon();
     $$('[data-fid]').forEach((b) => b.addEventListener('click', () => {
       const f = r.findings.find((x) => x.id === b.dataset.fid);
@@ -326,12 +439,13 @@
     if (!st.counts.events) return emptyState();
     const r = await call('listFindings');
     const list = r.anomalies.slice().sort((a, b) => b.z - a.z);
-    view.innerHTML = `<div class="card" style="margin-bottom:16px"><div class="small muted">Для каждого сотрудника строится индивидуальная норма по 9 метрикам (внешние сообщения, объём вывода, USB, печать, облака, обращения к файлам, нерабочее время и др.).
+    view.innerHTML = `<div class="toolbar"><span class="muted small">Аномалий: ${list.length}</span><span class="spacer"></span>${exportButtons('anomalies')}</div><div class="card" style="margin-bottom:16px"><div class="small muted">Для каждого сотрудника строится индивидуальная норма по 9 метрикам (внешние сообщения, объём вывода, USB, печать, облака, обращения к файлам, нерабочее время и др.).
       Аномалия — отклонение выше порога z-score от собственной нормы (<b>всплеск</b>; будни сравниваются с буднями, выходные — с выходными) или от коллег по отделу (<b>выше коллег</b>).
       <b>Тренд</b> — устойчивый рост метрики за последние дни (по умолчанию 14) относительно предыдущего периода, без учёта единичного пика; для сотрудников на отработке — высокий уровень.
       <b>Вне роли</b> — сотрудник единственный из своего отдела обращается к сетевой папке другого отдела. Пороги настраиваются в «Политиках».</div></div>
       <div class="card" style="padding:0"><table><tr><th>Сотрудник</th><th>Тип</th><th>День</th><th>Метрика</th><th>Значение</th><th>Норма</th><th>z</th><th>Уровень</th></tr>
       ${list.map((a) => `<tr class="click" data-emp="${esc(a.user)}" title="${esc(a.title)}"><td>${esc(a.user)}</td><td>${({ spike: 'всплеск', peer: 'выше коллег', trend: 'тренд', role: 'вне роли' })[a.type] || a.type}${a.weekend ? ' <span class="chip">выходной</span>' : ''}</td><td>${a.day || 'период'}</td><td>${esc(a.metricName)}</td><td><b>${a.value}</b></td><td>${a.baseline}</td><td>${a.z}</td><td>${sev(a.severity)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Аномалий не выявлено</td></tr>'}</table></div>`;
+    bindExport();
     bindCommon();
   };
 
@@ -524,6 +638,11 @@
             <div>Размер</div><div>${st.storage ? (st.storage.sizeBytes / 1048576).toFixed(1) + ' МБ' : '—'}${st.storage && st.storage.cachedAnalyses != null ? ` <span class="muted small">• в кеше анализа ${st.storage.cachedAnalyses} событий</span>` : ''}</div>
             <div>Файл данных</div><div class="small" style="word-break:break-all">${esc(st.dataFile)}</div></div>
           ${st.storage && st.storage.migratedFrom ? `<div class="small muted">Данные перенесены из JSON-хранилища предыдущей версии; исходный файл сохранён: ${esc(st.storage.migratedFrom)}</div>` : ''}
+          ${st.window && st.window.supported ? `<h3 style="margin-top:14px">Окно анализа</h3>
+          <div class="small muted">Риски, граф, поведенческая аналитика и инциденты считаются по последним N дням (от самого нового события). Более старые события остаются в базе — в архиве: они видны в «Хронологии», попадают в выгрузки и резервные копии. Узкое окно экономит память и ускоряет запуск.</div>
+          <div class="kv" style="margin-top:6px"><div>Сейчас</div><div>${st.window.windowDays ? `${st.window.windowDays} дн. (с ${esc(st.window.cutoff)})` : 'все события'}</div>
+            <div>В анализе / в архиве</div><div>${st.window.inMemory.toLocaleString('ru-RU')} / ${st.window.archived.toLocaleString('ru-RU')}</div></div>
+          ${may('admin') ? `<div class="row" style="gap:8px;margin-top:6px"><select id="dWin">${[[0, 'все события'], [30, '30 дней'], [90, '90 дней'], [180, '180 дней'], [365, '365 дней'], [730, '2 года']].concat([0, 30, 90, 180, 365, 730].includes(st.window.windowDays) ? [] : [[st.window.windowDays, st.window.windowDays + ' дн.']]).map(([v, l]) => `<option value="${v}" ${st.window.windowDays === v ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="btn" id="dWinSave">Применить</button></div>` : ''}` : ''}
           ${may('admin') ? `<p><button class="btn primary" id="dDemo">Загрузить демо-данные</button> <button class="btn" id="dExport">Резервная копия…</button> <button class="btn danger" id="dClear">Очистить данные</button></p>` : '<div class="small muted">Загрузка демо-данных, резервные копии и очистка — у администратора.</div>'}
           <div class="small muted">Демо-набор заменяет текущие данные: 24 сотрудника, 30 дней трафика, 6 встроенных сценариев (уход с базой, сговор-ретрансляция, синхронный USB, откаты и аффилированность, утечка в облако, нелояльность).</div>
         </div>
@@ -552,6 +671,14 @@
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); doImport(e.dataTransfer.files); });
+    if ($('#dWinSave')) $('#dWinSave').onclick = async () => {
+      $('#dWinSave').disabled = true;
+      try {
+        const w = await call('saveRetention', { windowDays: Number($('#dWin').value) });
+        toast(`Окно анализа: ${w.windowDays ? w.windowDays + ' дн.' : 'все события'} — в анализе ${w.inMemory}, в архиве ${w.archived}`);
+        go('data');
+      } catch (_) { $('#dWinSave').disabled = false; }
+    };
     if ($('#dDemo')) $('#dDemo').onclick = async () => { if (!st.counts.events || confirm('Заменить текущие данные демонстрационными?')) { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); } };
     if ($('#dClear')) $('#dClear').onclick = async () => { if (confirm('Удалить все события, сотрудников, контрагентов и эталоны? Политики сохранятся.')) { await call('clearData'); toast('Данные очищены'); go('data'); } };
     if ($('#dExport')) $('#dExport').onclick = () => go('admin');

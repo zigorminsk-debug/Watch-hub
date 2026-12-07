@@ -117,6 +117,16 @@ test('подпись Authenticode: издатель должен совпада�
   assert.ok(r.ok && /контрольная сумма/.test(r.note), 'обе версии без подписи — проверяется только SHA-512');
   sigs['new.exe'] = { Status: 'HashMismatch', Subject: '' };
   assert.ok(!(await u.verifySignature('new.exe')).ok);
+  sigs['new.exe'] = { Status: 'UnknownError', Subject: '' };
+  assert.ok(!(await u.verifySignature('new.exe')).ok, 'неопределённый статус установщика — отказ');
+  sigs['new.exe'] = { Status: 'NotSigned', Subject: '' };
+  sigs['C:\\WH\\Watch-Hub.exe'] = { Status: '' };
+  const unk = await u.verifySignature('new.exe');
+  assert.ok(!unk.ok && /Не удалось проверить/.test(unk.note), 'подпись текущей версии не определена — отказ, а не «без подписи»');
+  // PowerShell вернул мусор / ошибку
+  const broken = new Updater({ currentVersion: '0.6.0', downloadDir: tmp(), execFile: (c, a, o, cb) => { assert.ok(!Object.keys(o.env).some((k) => k.toLowerCase() === 'psmodulepath')); cb(new Error('boom'), ''); }, currentExe: 'x.exe', platform: 'win32' });
+  process.env.PSModulePath = 'C:\\pwsh7\\Modules';
+  try { assert.ok(!(await broken.verifySignature('new.exe')).ok); } finally { delete process.env.PSModulePath; }
   assert.strictEqual((await new Updater({ currentVersion: '1', downloadDir: tmp(), platform: 'linux' }).verifySignature('x')).checked, false);
 });
 

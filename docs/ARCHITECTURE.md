@@ -139,7 +139,9 @@
 ### Обновления (v0.6.0) — `updater.js`
 * Источники: GitHub Releases (`latest.yml` + установщик из ассетов), внутренний HTTPS-сервер, сетевая папка. По умолчанию выключено.
 * `latest.yml` (формат electron-builder) формирует `scripts/make-update-manifest.js` в CI. Проверка: размер и SHA-512; в Windows — подпись
-  Authenticode: если текущий `Watch-Hub.exe` подписан, установщик обязан быть подписан тем же издателем (Subject).
+  Authenticode: если текущий `Watch-Hub.exe` подписан, установщик обязан быть подписан тем же издателем (Subject);
+  если статус подписи определить не удалось (PowerShell недоступен и т.п.) — установка запрещается. powershell.exe запускается без
+  `PSModulePath` (иначе при запуске из pwsh 7 модуль Security не грузится — так было в CI #17).
 * В Electron загрузка идёт через `net.fetch` (системный прокси и корневые сертификаты Windows). Установка: `Setup.exe --updated /S --force-run`
   — тихая установка NSIS поверх текущей и перезапуск; данные в `%APPDATA%` не затрагиваются.
 

@@ -130,7 +130,7 @@ async function smokeSecurity(result) {
       const dl = await a.dispatch('updateDownload', {}, first.token);
       const { Updater } = require('../core/updater');
       const sig = await new Updater({ currentVersion: app.getVersion(), downloadDir: dir, execFile: require('child_process').execFile, currentExe: process.execPath }).verifySignature(dl.file);
-      parts.push(`update=${chk.version}:${chk.available ? 'available' : 'none'}:sha512-ok:sig=${sig.installer ? sig.installer.Status : sig.note}`);
+      parts.push(`update=${chk.version}:${chk.available ? 'available' : 'none'}:sha512-ok:sig=${sig.installer ? sig.installer.Status + '/' + sig.current.Status : sig.note}`);
       if (!chk.available || !sig.ok) result.errors.push('update check failed: ' + sig.note);
     }
     a.close();

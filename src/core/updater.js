@@ -204,13 +204,26 @@ class Updater {
     if (this.platform !== 'win32' || !this.execFile) return { checked: false, ok: true, note: 'Проверка подписи доступна только в Windows' };
     const ps = (target) => new Promise((resolve) => {
       const script = "$s = Get-AuthenticodeSignature -LiteralPath $env:WH_SIG_FILE; [pscustomobject]@{ Status = [string]$s.Status; Subject = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { '' }; Thumbprint = if ($s.SignerCertificate) { $s.SignerCertificate.Thumbprint } else { '' } } | ConvertTo-Json -Compress";
-      this.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, WH_SIG_FILE: target }, timeout: 30000, windowsHide: true },
-        (err, stdout) => { try { resolve(JSON.parse(String(stdout).trim())); } catch (_) { resolve({ Status: 'Unknown', error: err ? err.message : 'нет ответа' }); } });
+      // PSModulePath не передаём: если приложение запущено из PowerShell 7, Windows PowerShell 5.1 иначе пытается загрузить
+      // модуль Microsoft.PowerShell.Security от pwsh 7 и Get-AuthenticodeSignature не работает (так было в CI #17).
+      const env = { ...process.env, WH_SIG_FILE: target };
+      for (const k of Object.keys(env)) if (k.toLowerCase() === 'psmodulepath') delete env[k];
+      this.execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env, timeout: 30000, windowsHide: true },
+        (err, stdout) => {
+          let r = null;
+          try { r = JSON.parse(String(stdout).trim()); } catch (_) { /* ниже */ }
+          resolve(r && r.Status ? r : { Status: 'Unknown', Subject: '', error: err ? err.message : 'нет ответа PowerShell' });
+        });
     });
     const next = await ps(file);
     const cur = this.currentExe ? await ps(this.currentExe) : { Status: 'Unknown' };
     const res = { checked: true, installer: next, current: cur };
-    if (cur.Status === 'Valid') {
+    const known = (x) => x.Status === 'Valid' || x.Status === 'NotSigned';
+    if (!known(cur) || (next.Status !== 'HashMismatch' && !known(next))) {
+      // Не удалось определить подпись (PowerShell недоступен, политика и т.п.) — нельзя отличить «подписано тем же издателем» от подмены
+      res.ok = false;
+      res.note = `Не удалось проверить цифровую подпись (текущая версия: ${cur.Status}, установщик: ${next.Status}${next.error || cur.error ? '; ' + (next.error || cur.error) : ''}) — установка запрещена`;
+    } else if (cur.Status === 'Valid') {
       res.ok = next.Status === 'Valid' && next.Subject === cur.Subject;
       res.note = res.ok ? `Подпись действительна: ${next.Subject}` : `Подпись установщика (${next.Status}${next.Subject ? ', ' + next.Subject : ''}) не совпадает с издателем установленной программы (${cur.Subject}) — установка запрещена`;
     } else {

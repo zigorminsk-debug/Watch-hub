@@ -1,0 +1,62 @@
+{
+  "name": "watch-hub",
+  "productName": "Watch-Hub",
+  "version": "0.1.0",
+  "description": "Watch-Hub — система выявления инсайдерских рисков: утечки коммерческой информации, сговоры сотрудников, работа на конкурентов",
+  "main": "src/main/main.js",
+  "author": "Watch-Hub",
+  "license": "UNLICENSED",
+  "private": true,
+  "homepage": "https://github.com/zigorminsk-debug/Watch-hub",
+  "scripts": {
+    "start": "electron .",
+    "dev:web": "node dev/server.js",
+    "test": "node --test",
+    "lint": "node scripts/check-syntax.js",
+    "demo:export": "node scripts/export-demo.js",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:dir": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "by.watchhub.insider",
+    "productName": "Watch-Hub",
+    "copyright": "Watch-Hub",
+    "directories": {
+      "output": "dist",
+      "buildResources": "resources"
+    },
+    "files": [
+      "src/**/*",
+      "resources/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "tools/collector", "to": "collector" },
+      { "from": "samples", "to": "samples" }
+    ],
+    "asar": true,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "resources/icon.ico",
+      "artifactName": "Watch-Hub-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Watch-Hub",
+      "language": "1049",
+      "installerLanguages": ["ru_RU", "en_US"],
+      "multiLanguageInstaller": true,
+      "license": "resources/license_ru.txt",
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

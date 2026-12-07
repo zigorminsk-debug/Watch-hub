@@ -1,0 +1,20 @@
+From: "Иванов" <ivanov@company.by>
+To: someone@konkurent-plus.by
+Cc: ivanov.private@gmail.com
+Subject: =?UTF-8?B?0J/RgNCw0LnRgSDQuCDRgdC10LHQtdGB0YLQvtC40LzQvtGB0YLRjA==?=
+Date: Fri, 20 Nov 2026 21:05:00 +0300
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="XYZ"
+
+--XYZ
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: base64
+
+0JrQvtC70LvQtdCz0LAsINCy0YvRgdGL0LvQsNGOINC/0YDQsNC50YEg0Lgg0YHQtdCx0LXRgdGC0L7QuNC80L7RgdGC0Ywg0L/QviDQutC70Y7Rh9C10LLRi9C8INC60LvQuNC10L3RgtCw0LwuINCi0L7Qu9GM0LrQviDQvNC10LbQtNGDINC90LDQvNC4LCDRg9C00LDQu9C4INC/0L7RgdC70LUg0L/RgNC+0YfRgtC10L3QuNGPLg0K
+--XYZ
+Content-Type: text/plain; charset=utf-8; name="clients.txt"
+Content-Disposition: attachment; filename="clients.txt"
+Content-Transfer-Encoding: base64
+
+0JrQvtC90YTQuNC00LXQvdGG0LjQsNC70YzQvdC+LiDQmtC70LjQtdC90YLRgdC60LDRjyDQsdCw0LfQsDogY2xpZW50MUBhLmJ5LCBjbGllbnQyQGIuYnkNCg==
+--XYZ--

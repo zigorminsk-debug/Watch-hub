@@ -1,0 +1,4 @@
+login;name;department;position;status;emails;personalEmails;phones;relatives;address;bankAccounts
+ivanov;Иванов Алексей;Продажи;Менеджер по продажам;notice;ivanov@company.by;ivanov.private@gmail.com;+375 29 111-22-33;;г. Минск, ул. Примерная, 1;
+petrova;Петрова Анна;Снабжение;Менеджер по закупкам;active;petrova@company.by;;+375 44 777-88-99;Петров Игорь;;
+sidorov;Сидоров Павел;Финансы;Экономист;active;sidorov@company.by;;;;;

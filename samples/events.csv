@@ -1,0 +1,5 @@
+ts;user;channel;action;from;to;subject;text;attachments;url;path;device;files;bytes;pages
+2026-11-20T22:41:00;ivanov;email;send;ivanov@company.by;ivanov.private@gmail.com;для себя;Клиентская база, конфиденциально;База клиентов.xlsx;;;;;1840000;
+2026-11-21T12:10:00;ivanov;web;visit;;;;;;https://rabota.by/vacancy/1;;;;;
+2026-11-21T20:15:00;ivanov;usb;copy;;;;;;;D:\Клиенты;SanDisk 64GB;214;3200000000;
+2026-11-22T10:00:00;sidorov;email;send;sidorov@company.by;ivanov@company.by;себестоимость;Между нами, удали после прочтения;Себестоимость 2026.xlsx;;;;;92000;

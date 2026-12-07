@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'">
+  <title>Watch-Hub — контроль инсайдерских рисков</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo">WH</div>
+      <div><div class="brand-name">Watch-Hub</div><div class="brand-sub">Insider Risk Analytics</div></div>
+    </div>
+    <nav id="nav">
+      <a data-view="dashboard" class="active"><span>◉</span>Обзор</a>
+      <a data-view="incidents"><span>⚑</span>Инциденты</a>
+      <a data-view="risks"><span>☰</span>Риски сотрудников</a>
+      <a data-view="graph"><span>⋈</span>Граф связей</a>
+      <a data-view="findings"><span>⚯</span>Сговоры и КИ</a>
+      <a data-view="behavior"><span>∿</span>Поведение (UEBA)</a>
+      <a data-view="traps"><span>◈</span>Ловушки и метки</a>
+      <a data-view="policies"><span>⚙</span>Политики</a>
+      <a data-view="data"><span>⇪</span>Данные</a>
+      <a data-view="help"><span>?</span>Методика и право</a>
+    </nav>
+    <div class="sidebar-foot" id="sidebarFoot"></div>
+  </aside>
+  <main>
+    <header class="topbar">
+      <h1 id="viewTitle">Обзор</h1>
+      <div class="topbar-actions">
+        <span id="company" class="muted"></span>
+        <button id="btnReport" class="btn">Отчёт HTML</button>
+      </div>
+    </header>
+    <section id="view" class="view"></section>
+  </main>
+  <div id="drawer" class="drawer hidden"><div class="drawer-body" id="drawerBody"></div></div>
+  <div id="toast" class="toast hidden"></div>
+  <script src="api-client.js"></script>
+  <script src="charts.js"></script>
+  <script src="graph-view.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

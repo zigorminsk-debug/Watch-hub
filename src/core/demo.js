@@ -125,7 +125,7 @@ function generateDemo() {
   for (let i = 0; i < 40; i++) {
     const phone = `+375 29 ${ri(100, 999)}-${ri(10, 99)}-${ri(10, 99)}`;
     clients.push(`ООО Клиент-${i + 1}; contact${i + 1}@client${i + 1}.by; ${phone}`);
-    crmRows.push({ company: `ООО Клиент-${i + 1}`, email: `contact${i + 1}@client${i + 1}.by`, phone, manager: pick(['ivanov', 'kozlov', 'volkova', 'egorova']) });
+    crmRows.push({ company: `ООО Клиент-${i + 1}`, email: `contact${i + 1}@client${i + 1}.by`, phone, manager: ['ivanov', 'kozlov', 'volkova', 'egorova'][i % 4] }); // без ГПСЧ: не сдвигать последовательность демо
   }
   clients.push('ООО Тест-Канарейка; canary.client@watchco-test.by; +375 29 000-00-00');
   crmRows.push({ company: 'ООО Тест-Канарейка', email: 'canary.client@watchco-test.by', phone: '+375 29 000-00-00', manager: 'lebedev' });

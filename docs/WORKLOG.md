@@ -89,7 +89,18 @@ mkdir -p /tmp/jsd && cd /tmp/jsd && npm init -y && npm i jsdom@24
 
 ### Демо после изменений
 Новые правила в демо: `DB_LEAK` 1 (critical, ivanov), `COMPETITOR_INBOUND` 1, `JOB_SEARCH_MAIL` 2 (одно исходящее + одно входящее).
-Риск: ivanov 99, kozlov 98, sidorova 78, morozov 78, novikova 77, petrov 74, smirnov 40.
+Итог демо: 5857 событий, 61 инцидент, 7 находок (RELAY, SHARED_EXT, UNUSUAL_LINK, SYNC, AFFILIATION, DEAL_CONC, OVERPRICE).
+Риск: ivanov 99, kozlov 98, sidorova 78, petrov 78, morozov 78, novikova 77, smirnov 40.
+
+> ⚠️ Урок: демо строится детерминированным ГПСЧ. Любой лишний вызов `pick()/ri()` сдвигает всю последовательность
+> (в CI #5 из-за этого пропал OVERPRICE). Новые демо-данные генерируйте без ГПСЧ или в конце `generateDemo()`.
+> Тест «демо-сценарии» теперь проверяет все 7 типов находок.
+
+### CI
+| Запуск | Коммит | Результат |
+|---|---|---|
+| [#5 47727461595](https://github.com/zigorminsk-debug/Watch-hub/actions/runs/47727461595) | 0315a56 — v0.2.0 | ✅ test, ✅ build-windows; smoke `ok=True v=0.2.0 events=5857 incidents=61 findings=6` (пропал OVERPRICE — см. урок выше), 12 экранов без ошибок, 116 МБ |
+| #6 | исправление ГПСЧ демо + тест 7 находок | ожидается ✅ (findings=7) |
 
 ### Что дальше (рекомендуемый порядок)
 1. SQLite (`node:sqlite`/sql.js) + инкрементальный анализ (P1).

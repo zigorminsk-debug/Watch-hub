@@ -113,7 +113,7 @@ test('демо-сценарии: все угрозы обнаружены', () =
     assert.ok(rules.has(rule), 'нет правила ' + rule);
   }
   const types = new Set(r.findings.map((f) => f.type));
-  for (const t of ['RELAY', 'SHARED_EXT', 'SYNC', 'AFFILIATION', 'DEAL_CONC']) assert.ok(types.has(t), 'нет паттерна ' + t);
+  for (const t of ['RELAY', 'SHARED_EXT', 'SYNC', 'AFFILIATION', 'DEAL_CONC', 'UNUSUAL_LINK', 'OVERPRICE']) assert.ok(types.has(t), 'нет паттерна ' + t);
   const relay = r.findings.find((f) => f.type === 'RELAY');
   assert.deepStrictEqual(relay.users, ['sidorova', 'kozlov']);
   assert.strictEqual(relay.severity, 'critical');

@@ -488,8 +488,8 @@
     view.innerHTML = `
       <div class="grid g2">
         <div class="card"><h3>Импорт данных</h3>
-          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки), .eml (письма),<br>.log (журналы прокси: Squid, W3C/IIS/TMG, Apache/nginx combined)</span>
-          <input type="file" id="impFile" multiple hidden accept=".json,.ndjson,.jsonl,.csv,.tsv,.eml,.log,.txt,.w3c"></div>
+          <div class="drop" id="drop">Перетащите файлы сюда или <a id="pick">выберите</a><br><span class="small">.json / .ndjson / .csv (события, сотрудники, контрагенты, сделки), .eml (письма),<br>.log (журналы прокси: Squid, W3C/IIS/TMG, Apache/nginx combined),<br>выгрузки 1С: .xlsx / .csv (сотрудники, контрагенты, поступления) и CommerceML .xml</span>
+          <input type="file" id="impFile" multiple hidden accept=".json,.ndjson,.jsonl,.csv,.tsv,.eml,.log,.txt,.w3c,.xlsx,.xml"></div>
           <div id="impOut" class="small" style="margin-top:10px"></div>
           <h3 style="margin-top:16px">Шаблоны CSV</h3>
           <div class="small muted">Разделитель «;», списки внутри ячейки — через «|». Подробно: docs/DATA_FORMAT.md</div>
@@ -508,8 +508,8 @@
         </div>
       </div>
       <div class="card" style="margin-top:16px;padding:0"><h3 style="padding:14px 16px 0">Сотрудники (${emps.length})</h3>
-        <table><tr><th>Логин</th><th>ФИО</th><th>Отдел</th><th>Должность</th><th>Статус</th><th>E-mail</th><th>Риск</th></tr>
-        ${emps.map((e) => `<tr class="click" data-emp="${esc(e.login)}"><td>${esc(e.login)}</td><td>${esc(e.name)}</td><td>${esc(e.department)}</td><td>${esc(e.position)}</td><td>${EMP_STATUS[e.status] || esc(e.status || '')}</td><td class="small">${esc((e.emails || []).join(', '))}</td><td>${sev(e.level)} ${e.score}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Нет данных</td></tr>'}</table></div>
+        <table><tr><th>Логин</th><th>ФИО</th><th>Отдел</th><th>Должность</th><th>Статус</th><th>E-mail</th><th>Источники</th><th>Риск</th></tr>
+        ${emps.map((e) => `<tr class="click" data-emp="${esc(e.login)}"><td>${esc(e.login)}</td><td>${esc(e.name)}</td><td>${esc(e.department)}</td><td>${esc(e.position)}</td><td title="${esc(e.statusNote || '')}">${EMP_STATUS[e.status] || esc(e.status || '')}</td><td class="small">${esc((e.emails || []).join(', '))}</td><td class="small muted">${esc((e.sources || []).map((x) => ({ ad: 'AD', '1c': '1С', file: 'файл' })[x] || x).join(', '))}${e.tabNumber ? ' • таб. ' + esc(e.tabNumber) : ''}</td><td>${sev(e.level)} ${e.score}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
       <div class="grid g2" style="margin-top:16px">
         <div class="card" style="padding:0"><h3 style="padding:14px 16px 0">Контрагенты (${cp.counterparties.length})</h3><table><tr><th>Название</th><th>Руководитель</th><th>Контакты</th></tr>
           ${cp.counterparties.map((c) => `<tr><td>${esc(c.name)}<div class="small muted">УНП ${esc(c.unp || '—')}</div></td><td>${esc(c.director || '')}</td><td class="small">${esc([...(c.phones || []), ...(c.emails || [])].join(', '))}</td></tr>`).join('')}</table></div>
@@ -548,7 +548,39 @@
     const c = await call('getConnectors');
     const m = c.imap;
     const lr = m.lastResult;
+    const dc = c.directory;
+    const dlr = dc.lastResult;
     view.innerHTML = `
+      <div class="grid g2" style="margin-bottom:16px">
+        <div class="card"><h3>Справочник сотрудников: Active Directory / LDAP</h3>
+          <div class="small muted">Отдел, должность, e-mail, телефоны, руководитель и статус (отключённая/истёкшая учётная запись = уволен) подтягиваются из каталога. Ручные данные (личные адреса, родственники, IP, статус «увольняется») не перезаписываются. Только чтение.</div>
+          <label>Способ подключения</label>
+          <select id="aMode" style="width:100%"><option value="windows" ${dc.mode === 'windows' ? 'selected' : ''}>Учётная запись Windows (компьютер в домене, без пароля)</option><option value="ldap" ${dc.mode === 'ldap' ? 'selected' : ''}>LDAP / LDAPS — сервисная учётная запись (AD, Samba, OpenLDAP, FreeIPA)</option></select>
+          <div id="aLdap" style="${dc.mode === 'ldap' ? '' : 'display:none'}">
+            <div class="row"><div style="flex:3"><label>Адрес сервера</label><input id="aUrl" style="width:100%" value="${esc(dc.url)}" placeholder="ldaps://dc01.company.local"></div>
+              <div><label>Защита</label><select id="aSec" style="width:100%">${[['tls', 'LDAPS / по адресу'], ['starttls', 'StartTLS'], ['none', 'Без шифрования (тест)']].map(([v, t]) => `<option value="${v}" ${dc.security === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div></div>
+            <div class="row"><div><label>Учётная запись (UPN или DN)</label><input id="aBind" style="width:100%" value="${esc(dc.bindDn)}" placeholder="svc_watchhub@company.local" autocomplete="off"></div>
+              <div><label>Пароль ${dc.hasPassword ? '<span class="muted">(сохранён)</span>' : ''}</label><input id="aPass" type="password" style="width:100%" placeholder="${dc.hasPassword ? '•••••• (оставьте пустым)' : ''}" autocomplete="new-password"></div></div>
+            <label style="color:var(--text);display:flex;gap:6px;margin-top:8px"><input type="checkbox" id="aCert" ${dc.rejectUnauthorized ? 'checked' : ''}> проверять сертификат сервера</label>
+          </div>
+          <label>Базовый DN (подразделение с сотрудниками)</label><input id="aBase" style="width:100%" value="${esc(dc.baseDn)}" placeholder="OU=Users,DC=company,DC=local (пусто — весь домен, только режим Windows)">
+          <label>Фильтр LDAP</label><input id="aFilter" style="width:100%" value="${esc(dc.filter)}" placeholder="${esc(dc.defaultFilter)}">
+          <div class="row"><div><label>Автосинхронизация, ч (0 — выкл.)</label><input id="aAuto" type="number" style="width:100%" value="${dc.autoHours}"></div>
+            <div><label>&nbsp;</label><label style="color:var(--text);display:flex;gap:6px"><input type="checkbox" id="aMiss" ${dc.markMissing ? 'checked' : ''}> пропавшие из каталога = уволены</label></div></div>
+          <p><button class="btn primary" id="aSave">Сохранить</button> <button class="btn" id="aTest">Проверить</button> <button class="btn" id="aSync">Синхронизировать</button></p>
+          <div id="aOut" class="small"></div>
+          <div class="small muted" style="margin-top:6px">Последняя синхронизация: ${dc.lastSync ? fmtTs(dc.lastSync) : '—'}${dlr ? (dlr.error ? ` • <span style="color:#f87171">${esc(dlr.error)}</span>` : ` • записей ${dlr.entries}, добавлено ${dlr.added}, обновлено ${dlr.updated}, уволено ${dlr.dismissed}${dlr.truncated ? ' • <b>выборка неполная</b>' : ''}`) : ''}</div>
+        </div>
+        <div class="card"><h3>1С: справочники и закупки</h3>
+          <div class="small muted">Отдельного подключения не нужно — сохраните из 1С отчёт или список в <b>Excel (.xlsx)</b> / CSV либо выгрузите файл обмена <b>CommerceML (.xml)</b> и импортируйте на вкладке <a data-go="data">Данные</a>.</div>
+          <table style="margin-top:8px"><tr><th>Что выгрузить</th><th>Колонки (распознаются автоматически)</th></tr>
+            <tr><td>ЗУП → «Сотрудники» / «Список сотрудников»</td><td class="small">Сотрудник (ФИО), Табельный номер, Подразделение, Должность, Дата приема, Состояние, Телефон, E-mail</td></tr>
+            <tr><td>Бухгалтерия/УТ → «Контрагенты»</td><td class="small">Наименование, ИНН/УНП, Руководитель, Телефон, Электронная почта, Юридический адрес, Расчетный счет</td></tr>
+            <tr><td>«Поступление товаров и услуг», отчёт по закупкам</td><td class="small">Дата, Номер, Контрагент, Номенклатура, Количество, Цена, Сумма, Ответственный</td></tr>
+            <tr><td>Обмен CommerceML 2 (УТ, КА, ERP, сайты)</td><td class="small">Контрагенты (ИНН, контакты, руководитель, счета), документы «Заказ товара» с товарами и ответственным</td></tr></table>
+          <div class="small muted" style="margin-top:8px">Сотрудники из 1С сопоставляются со справочником по табельному номеру (= employeeID в AD), e-mail или ФИО; ответственные в закупках — по ФИО; поставщики приводятся к названию из справочника (ИНН/УНП или название без «ООО», кавычек). Это нужно для поиска аффилированности (общие телефоны/счета/адреса) и анализа закупок.</div>
+        </div>
+      </div>
       <div class="grid g2">
         <div class="card"><h3>Почта: журналирующий ящик (IMAP)</h3>
           <div class="small muted">Подключите ящик, в который почтовый сервер складывает копии всей переписки (Exchange: правило журналирования / транспортное правило «Bcc»; Postfix: <code>always_bcc</code>; Яндекс 360, Google Workspace: правило пересылки). Watch-Hub читает письма <b>только на чтение</b> (EXAMINE, BODY.PEEK) и забирает лишь новые — по UID.</div>
@@ -575,6 +607,25 @@
         </div>
       </div>`;
     bindCommon();
+    $('#aMode').onchange = () => { $('#aLdap').style.display = $('#aMode').value === 'ldap' ? '' : 'none'; };
+    const aform = () => ({ mode: $('#aMode').value, url: $('#aUrl').value, security: $('#aSec').value, bindDn: $('#aBind').value, password: $('#aPass').value, baseDn: $('#aBase').value, filter: $('#aFilter').value, autoHours: $('#aAuto').value, rejectUnauthorized: $('#aCert').checked, markMissing: $('#aMiss').checked });
+    $('#aSave').onclick = async () => { await call('saveDirectorySettings', { settings: aform() }); toast('Настройки каталога сохранены'); go('connectors'); };
+    $('#aTest').onclick = async () => {
+      $('#aOut').textContent = 'Запрос к каталогу…';
+      try {
+        const r = await call('directoryTest', { settings: aform() });
+        $('#aOut').innerHTML = `<span style="color:#34d399">Подключено.</span> Записей: ${r.entries}, сотрудников: ${r.employees} (отключённых ${r.disabled})${r.truncated ? ' — <b>выборка неполная</b>' : ''}<br>` + r.sample.map((e) => `${esc(e.login)} — ${esc(e.name)} <span class="muted">${esc(e.department)}</span>`).join('<br>');
+      } catch (e) { $('#aOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+    $('#aSync').onclick = async () => {
+      $('#aOut').textContent = 'Синхронизация…';
+      try {
+        await call('saveDirectorySettings', { settings: aform() });
+        const r = await call('directorySync', {});
+        toast(`Каталог: добавлено ${r.added}, обновлено ${r.updated}, уволено ${r.dismissed}`);
+        go('connectors');
+      } catch (e) { $('#aOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
     const form = () => ({ host: $('#iHost').value, port: $('#iPort').value, security: $('#iSec').value, mailbox: $('#iBox').value, user: $('#iUser').value, password: $('#iPass').value, maxPerSync: $('#iMax').value, autoMinutes: $('#iAuto').value, rejectUnauthorized: $('#iCert').checked });
     $('#iSec').onchange = () => { $('#iPort').value = $('#iSec').value === 'tls' ? 993 : 143; };
     $('#iSave').onclick = async () => { await call('saveImapSettings', { settings: form() }); toast('Настройки сохранены'); go('connectors'); };

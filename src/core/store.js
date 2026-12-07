@@ -29,7 +29,10 @@ function emptyData() {
   return {
     policy: defaultPolicy(), employees: [], counterparties: [], deals: [], events: [], fingerprints: [], dbPrints: [],
     incidentStatus: {}, watermarks: [], audit: [],
-    connectors: { imap: { host: '', port: 993, security: 'tls', user: '', passwordEnc: '', mailbox: 'INBOX', rejectUnauthorized: true, maxPerSync: 500, autoMinutes: 0, lastUid: 0, uidValidity: null, lastSync: null, lastResult: null } },
+    connectors: {
+      imap: { host: '', port: 993, security: 'tls', user: '', passwordEnc: '', mailbox: 'INBOX', rejectUnauthorized: true, maxPerSync: 500, autoMinutes: 0, lastUid: 0, uidValidity: null, lastSync: null, lastResult: null },
+      directory: { mode: 'windows', url: '', security: 'tls', bindDn: '', passwordEnc: '', baseDn: '', filter: '', rejectUnauthorized: true, markMissing: true, autoHours: 0, lastSync: null, lastResult: null },
+    },
     meta: { createdAt: new Date().toISOString() },
   };
 }
@@ -39,7 +42,8 @@ function mergeDefaults(d) {
   const base = emptyData();
   const merged = { ...base, ...d };
   merged.policy = { ...base.policy, ...(d.policy || {}), thresholds: { ...base.policy.thresholds, ...((d.policy || {}).thresholds || {}) } };
-  merged.connectors = { ...base.connectors, ...(d.connectors || {}), imap: { ...base.connectors.imap, ...((d.connectors || {}).imap || {}) } };
+  merged.connectors = { ...base.connectors, ...(d.connectors || {}) };
+  for (const k of Object.keys(base.connectors)) merged.connectors[k] = { ...base.connectors[k], ...((d.connectors || {})[k] || {}) };
   return merged;
 }
 

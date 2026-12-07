@@ -17,6 +17,8 @@ const { buildReport } = require('./report');
 const { defaultPolicy } = require('./defaults');
 const { dayKey } = require('./util');
 const { makeDbPrint, matchDbPrints } = require('./dbprint');
+const { mergeEmployees, mergeCounterparties, resolveDeals } = require('./merge');
+const directory = require('./directory');
 const { parseCsv, parseEml, normalizeEvent } = require('./importers');
 const { decodeBuffer } = require('./extract');
 const { ImapClient } = require('./imap');
@@ -48,6 +50,8 @@ const AUDITED = {
   exportData: () => 'Выгружена резервная копия данных',
   saveImapSettings: (a) => `Настройки IMAP: ${a.settings && a.settings.user}@${a.settings && a.settings.host}`,
   imapSync: (a, r) => `Синхронизация IMAP: получено ${r.fetched}, новых событий ${r.added}`,
+  saveDirectorySettings: (a) => `Настройки каталога: ${(a.settings || {}).mode || ''} ${(a.settings || {}).url || ''} ${(a.settings || {}).baseDn || ''}`.trim(),
+  directorySync: (a, r) => `Синхронизация каталога: записей ${r.entries}, добавлено ${r.added}, обновлено ${r.updated}, уволено ${r.dismissed}`,
 };
 
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
@@ -237,19 +241,31 @@ function createApi(dataDir, options = {}) {
       const ids = new Set(x.events.map((e) => e.id));
       let added = 0;
       for (const ev of res.events) if (!ids.has(ev.id)) { x.events.push(ev); ids.add(ev.id); added++; }
-      const upsert = (arr, items, key) => {
-        for (const it of items) {
-          const i = arr.findIndex((a) => a[key] === it[key]);
-          if (i >= 0) arr[i] = { ...arr[i], ...it }; else arr.push(it);
-        }
-      };
-      upsert(x.employees, res.employees, 'login');
-      upsert(x.counterparties, res.counterparties, 'name');
-      upsert(x.deals, res.deals.map((dl, i) => ({ id: dl.id || 'DL-' + Date.now() + '-' + i, ...dl })), 'id');
+      // Справочники: ручные файлы — полная замена полей и статуса; 1С — дополнение (сопоставление по таб. номеру/e-mail/ФИО)
+      const manualEmp = res.employees.filter((e) => !e._source);
+      const oneCEmp = res.employees.filter((e) => e._source === '1c').map(({ _source, ...e }) => e);
+      const empStats = { added: 0, updated: 0, unmatched: [] };
+      const acc = (st) => { empStats.added += st.added; empStats.updated += st.updated; empStats.unmatched.push(...st.unmatched); };
+      if (manualEmp.length) acc(mergeEmployees(x.employees, manualEmp, { source: 'file', owned: [...new Set(manualEmp.flatMap(Object.keys))], listMode: 'replace', statusAuthoritative: true }));
+      if (oneCEmp.length) acc(mergeEmployees(x.employees, oneCEmp, { source: '1c', owned: ['department', 'position', 'tabNumber', 'emails', 'phones', 'address', 'bankAccounts', 'hiredAt', 'name'] }));
+      const cpStats = { updated: 0 };
+      for (const src of ['file', '1c']) {
+        const cps = res.counterparties.filter((c) => (c._source || 'file') === src).map(({ _source, ...c }) => c);
+        if (cps.length) cpStats.updated += mergeCounterparties(x.counterparties, cps, src).updated;
+      }
+      const deals = res.deals.map((dl, i) => ({ id: dl.id || 'DL-' + Date.now() + '-' + i, ...dl }));
+      const dr = resolveDeals(deals, x.employees, x.counterparties);
+      for (const dl of deals) {
+        const i = x.deals.findIndex((a) => a.id === dl.id);
+        if (i >= 0) x.deals[i] = { ...x.deals[i], ...dl }; else x.deals.push(dl);
+      }
+      if (empStats.unmatched.length) res.stats.push(`Не сопоставлены с сотрудниками (нет логина, ФИО/таб. № не найдены): ${empStats.unmatched.slice(0, 10).join(', ')}${empStats.unmatched.length > 10 ? '…' : ''} — сначала синхронизируйте каталог или добавьте колонку «Логин»`);
+      if (dr.unresolvedManagers) res.stats.push(`Сделок с неопознанным ответственным: ${dr.unresolvedManagers} (ФИО не совпало со справочником)`);
+      if (cpStats.updated) res.stats.push(`Контрагентов дополнено: ${cpStats.updated}`);
       x.events.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
       store.save();
       invalidate();
-      return { added, duplicates: res.events.length - added, employees: res.employees.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors, stats: res.stats };
+      return { added, duplicates: res.events.length - added, employees: res.employees.length - empStats.unmatched.length, counterparties: res.counterparties.length, deals: res.deals.length, errors: res.errors, stats: res.stats };
     },
 
     listEmployees() {
@@ -341,10 +357,8 @@ function createApi(dataDir, options = {}) {
 
     // ---------- Коннектор IMAP (журналирующий ящик) ----------
     getConnectors() {
-      const c = { ...d().connectors.imap };
-      const hasPassword = !!c.passwordEnc;
-      delete c.passwordEnc;
-      return { imap: { ...c, hasPassword }, secretsMode: secrets.mode, syncing };
+      const strip = (o) => { const c = { ...o, hasPassword: !!o.passwordEnc }; delete c.passwordEnc; return c; };
+      return { imap: strip(d().connectors.imap), directory: { ...strip(d().connectors.directory), defaultFilter: directory.DEFAULT_FILTER_AD }, secretsMode: secrets.mode, syncing, platform: process.platform };
     },
 
     saveImapSettings({ settings }) {
@@ -422,6 +436,69 @@ function createApi(dataDir, options = {}) {
       }
     },
 
+    // ---------- Коннектор каталога (Active Directory / LDAP) ----------
+    saveDirectorySettings({ settings }) {
+      const cur = d().connectors.directory;
+      const s = settings || {};
+      const next = { ...cur };
+      for (const k of ['mode', 'url', 'security', 'bindDn', 'baseDn', 'filter']) if (s[k] !== undefined) next[k] = String(s[k]).trim();
+      if (s.autoHours !== undefined && s.autoHours !== '') next.autoHours = Math.max(0, Number(s.autoHours) || 0);
+      for (const k of ['rejectUnauthorized', 'markMissing']) if (s[k] !== undefined) next[k] = !!s[k];
+      if (s.password) next.passwordEnc = secrets.encrypt(s.password);
+      if (!['windows', 'ldap'].includes(next.mode)) next.mode = 'ldap';
+      d().connectors.directory = next;
+      store.save();
+      return api.getConnectors();
+    },
+
+    async _directoryFetch(settings) {
+      const c = { ...d().connectors.directory, ...(settings || {}) };
+      if (c.mode === 'windows') return directory.fetchWindows(c, options.execFile);
+      const password = (settings && settings.password) || secrets.decrypt(d().connectors.directory.passwordEnc || '');
+      if (!c.url || !c.bindDn || !password || !c.baseDn) throw new Error('Укажите адрес сервера, учётную запись, пароль и базовый DN');
+      return directory.fetchLdap(c, password);
+    },
+
+    async directoryTest({ settings } = {}) {
+      const r = await api._directoryFetch(settings);
+      const emps = directory.entriesToEmployees(r.entries);
+      return { ok: true, entries: r.entries.length, employees: emps.length, disabled: emps.filter((e) => e.status === 'dismissal').length, truncated: r.truncated,
+        sample: emps.slice(0, 5).map((e) => ({ login: e.login, name: e.name, department: e.department || '', status: e.status })) };
+    },
+
+    async directorySync() {
+      const c = d().connectors.directory;
+      try {
+        const r = await api._directoryFetch();
+        const emps = directory.entriesToEmployees(r.entries);
+        if (!emps.length) throw new Error('Каталог вернул 0 учётных записей — проверьте базовый DN и фильтр (синхронизация не применена)');
+        const base = String(c.baseDn || '').toLowerCase();
+        const st = mergeEmployees(d().employees, emps, {
+          source: 'ad', owned: directory.AD_OWNED,
+          // «Пропавшие» из каталога помечаются уволенными только при полной выборке и только если ранее пришли из этого же DN
+          markMissing: c.markMissing && !r.truncated ? (e) => !!e.adDn && (!base || String(e.adDn).toLowerCase().endsWith(base)) : null,
+        });
+        const result = { entries: r.entries.length, employees: emps.length, added: st.added, updated: st.updated, dismissed: st.dismissed, truncated: r.truncated };
+        c.lastSync = new Date().toISOString();
+        c.lastResult = { ...result, at: c.lastSync };
+        store.save();
+        if (st.changed) invalidate(); // иначе кеш анализа не трогаем
+        return result;
+      } catch (e) {
+        c.lastResult = { error: e.message, at: new Date().toISOString() };
+        store.save();
+        throw e;
+      }
+    },
+
+    async directoryAutoTick() {
+      const c = d().connectors.directory;
+      if (!c.autoHours || (c.mode === 'ldap' && !c.url)) return null;
+      const last = c.lastSync ? new Date(c.lastSync).getTime() : 0;
+      if (Date.now() - last < c.autoHours * 3600e3) return null;
+      return api.directorySync().catch((e) => ({ error: e.message }));
+    },
+
     /** Вызывается таймером главного процесса раз в минуту: синхронизирует, если подошёл срок. */
     async imapAutoTick() {
       const c = d().connectors.imap;
@@ -466,4 +543,4 @@ function createApi(dataDir, options = {}) {
   return api;
 }
 
-module.exports = { createApi, INTERNAL_METHODS: ['close', 'imapAutoTick'] };
+module.exports = { createApi, INTERNAL_METHODS: ['close', 'imapAutoTick', 'directoryAutoTick', '_directoryFetch'] };

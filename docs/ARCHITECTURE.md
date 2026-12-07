@@ -37,6 +37,10 @@
 | `pdf.js` | PDF без зависимостей: FlateDecode, ObjStm, ToUnicode/Identity-H, Differences, WinAnsi/1251 |
 | `weblogs.js` | Журналы прокси Squid / W3C Extended / Apache combined → агрегированные веб-события |
 | `dbprint.js` | Отпечатки выгрузок БД (солёные хеши ячеек), поиск записей в тексте событий |
+| `ldap.js` | LDAP v3 клиент: BER, bind, search с Paged Results, LDAPS/StartTLS, фильтры RFC 4515 (вкл. extensible match) |
+| `directory.js` | AD/LDAP → сотрудники; режим Windows через PowerShell/ADSI (`-EncodedCommand`, параметры через env) |
+| `onec.js` | 1С: чтение .xlsx (sharedStrings, стили дат), поиск заголовка отчёта, словари колонок, CommerceML 2 |
+| `merge.js` | Слияние справочников из разных источников (сотрудники, контрагенты), привязка сделок к логинам/контрагентам |
 | `imap.js` | Минимальный IMAP-клиент (TLS/STARTTLS, LOGIN, EXAMINE, UID SEARCH/FETCH) только на чтение |
 | `importers.js` | Разбор CSV (автоопределение разделителя и типа), JSON/NDJSON, EML (MIME, base64/QP, RFC 2047, кодировки) |
 | `rules.js` | Анализ одного события: направление (входящее/исходящее), классификация адресатов/URL, 22 правила инцидентов |

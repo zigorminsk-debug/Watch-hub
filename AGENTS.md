@@ -54,7 +54,11 @@ gh run list --limit 5                   # состояние CI
 * В песочнице агента логи заданий Actions и артефакты (Azure blob) могут быть недоступны — используйте
   аннотации (`::notice`/`::error`) и статусы jobs. Смоук-тест специально выводит итог в аннотацию.
 * Бинарник Electron и Wine недоступны — локально собрать/запустить .exe нельзя; всё, что касается Windows, проверяет CI.
-* `node --test` без аргументов сам находит `test/*.test.js` (аргумент-каталог в Node 22 не работает).
+* `npm test` = `node --test "test/**/*.test.js"` (аргумент-каталог в Node 22 не работает).
+* **Версию меняйте только** `npm version 0.X.0 --no-git-tag-version` — не `sed`: в v0.2–0.3 `sed` по `package-lock.json`
+  ошибочно изменил версию зависимости `chromium-pickle-js` (исправлено в v0.4.0).
+* Меняете логику правил (`rules.js`, `content.js`, `fingerprint.js`, `dbprint.js`, `resolveUser`) — увеличьте `ANALYZER_VERSION` в `engine.js`.
+* Тест, поднимающий сервер (IMAP/LDAP), должен закрывать его в `t.after(...)`, иначе при падении `npm test` зависает.
 
 ## 6. Карта кода
 
@@ -70,8 +74,11 @@ gh run list --limit 5                   # состояние CI
 | IMAP-коннектор | `src/core/imap.js` (протокол), `src/core/api.js` → `imapSync` (логика), `src/main/main.js` (DPAPI, таймер) |
 | Журнал действий аналитика | `src/core/api.js` → `AUDITED` |
 | Хранилище (SQLite/JSON, миграция) | `src/core/store.js` |
+| AD/LDAP: протокол / отображение атрибутов / API | `src/core/ldap.js` / `src/core/directory.js` / `api.js` → `directory*` |
+| 1С: XLSX, словари колонок, CommerceML | `src/core/onec.js` |
+| Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/helpers/make-pdf.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
 | Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |

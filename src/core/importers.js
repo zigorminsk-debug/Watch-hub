@@ -6,6 +6,7 @@
 const { extractText, decodeBuffer } = require('./extract');
 const { fnv1a, cleanEmail } = require('./util');
 const { parseWebLog, detectWebLog } = require('./weblogs');
+const { parseOneC, tableToRecords } = require('./onec');
 
 const LIST_FIELDS = new Set(['to', 'cc', 'emails', 'personalEmails', 'phones', 'domains', 'bankAccounts', 'relatives', 'keywords', 'ips', 'hosts']);
 
@@ -24,7 +25,8 @@ const HEADER_ALIASES = {
 const CHANNELS = new Set(['email', 'messenger', 'web', 'cloud', 'usb', 'print', 'file', 'logon', 'phone']);
 
 // ---------- CSV ----------
-function parseCsv(text) {
+/** CSV → массив строк (массивов ячеек) без интерпретации заголовка. Разделитель — ; / TAB / , по первой строке. */
+function parseCsvRows(text) {
   const firstLine = text.split(/\r?\n/, 1)[0];
   const delim = [';', '\t', ','].map((d) => [d, firstLine.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
   const rows = [];
@@ -35,7 +37,7 @@ function parseCsv(text) {
     const ch = text[i];
     if (q) {
       if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch;
-    } else if (ch === '"') q = true;
+    } else if (ch === '"' && cell === '') q = true; // RFC 4180: кавычка особая только в начале ячейки
     else if (ch === delim) { row.push(cell); cell = ''; }
     else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && text[i + 1] === '\n') i++;
@@ -46,6 +48,11 @@ function parseCsv(text) {
   }
   row.push(cell);
   if (row.some((c) => c !== '')) rows.push(row);
+  return rows;
+}
+
+function parseCsv(text) {
+  const rows = parseCsvRows(text);
   if (!rows.length) return [];
   let headers = rows[0].map((h) => h.trim().replace(/^\uFEFF/, ''));
   const hs = new Set(headers);
@@ -185,6 +192,14 @@ function normalizeEvent(e) {
   return ev;
 }
 
+const KIND_RU = { employees: 'сотрудники', counterparties: 'контрагенты', deals: 'закупки', commerceml: 'CommerceML' };
+function addOneC(out, name, r) {
+  out.employees.push(...r.employees.map((e) => ({ ...e, _source: '1c' })));
+  out.counterparties.push(...r.counterparties.map((c) => ({ ...c, _source: '1c' })));
+  out.deals.push(...r.deals);
+  out.stats.push(`${name}: 1С (${KIND_RU[r.kind] || r.kind}${r.headerRow ? ', заголовок в строке ' + r.headerRow : ''}) — сотрудников ${r.employees.length}, контрагентов ${r.counterparties.length}, сделок ${r.deals.length}`);
+}
+
 /**
  * Импорт набора файлов.
  * @param {Array<{name:string, base64?:string, text?:string}>} files
@@ -214,12 +229,20 @@ function importFiles(files, policy) {
       } else if (ext === 'ndjson' || ext === 'jsonl') {
         for (const line of decodeBuffer(buf).split(/\r?\n/)) if (line.trim()) out.events.push(normalizeEvent(JSON.parse(line)));
       } else if (ext === 'csv' || ext === 'tsv') {
-        const rows = parseCsv(decodeBuffer(buf));
+        const text = decodeBuffer(buf);
+        const rows = parseCsv(text);
         const kind = detectCsvKind(rows);
-        if (kind === 'events') out.events.push(...rows.map(normalizeEvent));
+        // Таблица 1С с русскими заголовками (сотрудники / контрагенты / поступления)?
+        const oneC = kind === 'events' ? tableToRecords(parseCsvRows(text), f.name.replace(/\.[^.]+$/, '')) : null;
+        if (oneC) addOneC(out, f.name, oneC);
+        else if (kind === 'events') out.events.push(...rows.map(normalizeEvent));
         else out[kind].push(...rows);
+      } else if (ext === 'xlsx' || ext === 'xml') {
+        const r = parseOneC(f.name, buf);
+        if (!r) throw new Error('не удалось распознать таблицу: нужны колонки вида «Сотрудник/Подразделение/Должность», «Наименование/ИНН (УНП)» или «Контрагент/Номенклатура/Цена/Сумма»');
+        addOneC(out, f.name, r);
       } else {
-        out.errors.push(`${f.name}: неподдерживаемый формат (нужен .json, .ndjson, .csv, .eml, .log)`);
+        out.errors.push(`${f.name}: неподдерживаемый формат (нужен .json, .ndjson, .csv, .xlsx, .xml, .eml, .log)`);
       }
     } catch (e) {
       out.errors.push(`${f.name}: ${e.message}`);
@@ -228,4 +251,4 @@ function importFiles(files, policy) {
   return out;
 }
 
-module.exports = { importFiles, parseCsv, parseEml, normalizeEvent, detectCsvKind };
+module.exports = { importFiles, parseCsv, parseCsvRows, parseEml, normalizeEvent, detectCsvKind };

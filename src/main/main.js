@@ -73,6 +73,14 @@ async function runSmokeTest() {
     api2.close();
     api = createApi(dir);
     if (result.storage.backend === 'sqlite' && result.storage.afterRestart.analyzed !== 0) result.errors.push('incremental cache miss after restart');
+    // Каталог в режиме Windows: раннер CI не в домене — ожидаем контролируемую ошибку ADSI в JSON, а не сбой скрипта
+    try {
+      const t = await api.directoryTest({ settings: { mode: 'windows' } });
+      result.adsi = 'ok entries=' + t.entries;
+    } catch (e) {
+      result.adsi = (e.code === 'ADSI_OUTPUT' ? 'SCRIPT-FAIL: ' : 'expected-error: ') + String(e.message).slice(0, 140);
+      if (e.code === 'ADSI_OUTPUT') result.errors.push('ADSI script failed: ' + e.message);
+    }
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     w.webContents.on('console-message', (...args) => {
       const e = args[0] && typeof args[0] === 'object' && 'level' in args[0] ? args[0] : { level: args[1], message: args[2] };
@@ -111,7 +119,7 @@ app.whenReady().then(() => {
   } : undefined;
   api = createApi(path.join(app.getPath('userData'), 'data'), { secrets });
   // Автосинхронизация коннекторов (проверка раз в минуту, интервал задаётся в настройках)
-  setInterval(() => { api.imapAutoTick().catch(() => {}); }, 60e3);
+  setInterval(() => { api.imapAutoTick().catch(() => {}); api.directoryAutoTick().catch(() => {}); }, 60e3);
 
   ipcMain.handle('api', async (_e, method, arg) => {
     if (!Object.prototype.hasOwnProperty.call(api, method) || INTERNAL_METHODS.includes(method)) throw new Error('Неизвестный метод: ' + method);

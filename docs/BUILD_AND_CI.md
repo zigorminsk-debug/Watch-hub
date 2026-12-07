@@ -26,9 +26,26 @@ npm run dist:win            # установщик dist/Watch-Hub-Setup-<вер�
 | `build-windows` | windows-latest | `npm ci`, `electron-builder --win nsis --x64`, загрузка артефакта `Watch-Hub-Setup-win-x64-<run_number>` (exe, blockmap, latest.yml), хранение 30 дней |
 | `release` | ubuntu-latest | Только для тегов `v*`: GitHub Release с `.exe` |
 
-Номер сборки Windows: `<version>.<run_number>` (`-c.buildVersion`). Подпись кода отключена
-(`CSC_IDENTITY_AUTO_DISCOVERY=false`) — Windows SmartScreen покажет предупреждение «Неизвестный издатель».
-Для подписи добавьте секреты `CSC_LINK` (base64 .pfx) и `CSC_KEY_PASSWORD` и уберите эту переменную.
+Номер сборки Windows: `<version>.<run_number>` (`-c.buildVersion`).
+
+## Подпись кода (v0.3.0)
+
+Без подписи Windows SmartScreen показывает «Неизвестный издатель», а антивирусы чаще дают ложные срабатывания.
+Конвейер уже готов — нужен только сертификат:
+
+1. Получите сертификат подписи кода (OV или EV) у удостоверяющего центра (Sectigo, DigiCert, GlobalSign и т.п.)
+   в формате **.pfx** (PKCS#12) с паролем. Для EV-сертификатов на токене/HSM нужен облачный вариант
+   (DigiCert KeyLocker, SSL.com eSigner, Azure Trusted Signing) — см. документацию electron-builder `win.signtoolOptions` / `azureSignOptions`.
+2. Закодируйте файл: PowerShell `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx')) | Set-Clipboard`.
+3. GitHub → репозиторий → **Settings → Secrets and variables → Actions → New repository secret**:
+   `CSC_LINK` = строка base64 (или https-ссылка на .pfx), `CSC_KEY_PASSWORD` = пароль.
+4. Любой push запустит сборку; шаг «Сборка установщика NSIS» выведет аннотацию `Signing: сертификат задан…`,
+   шаг «Проверка цифровой подписи» — `Signature: Watch-Hub-Setup-x.y.z.exe: Valid (CN=…)`.
+   Без секретов: `Signature: … NotSigned` — это ожидаемо.
+
+Секреты передаются в electron-builder только если не пусты (переменные `WH_CSC_*` → `CSC_*`), поэтому сборки из форков
+и без сертификата работают как раньше. `CSC_IDENTITY_AUTO_DISCOVERY=false` оставлен: он отключает лишь поиск
+сертификата в системном хранилище раннера, а не подпись по `CSC_LINK`.
 
 ### Команды для агента / разработчика
 

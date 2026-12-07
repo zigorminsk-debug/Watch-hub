@@ -47,9 +47,22 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # Подпись кода: если в Settings → Secrets → Actions заданы CSC_LINK (base64 .pfx или https-ссылка)
+      # и CSC_KEY_PASSWORD, electron-builder подписывает Watch-Hub.exe, деинсталлятор и Setup.exe.
+      # Без секретов сборка идёт без подписи (как раньше). Подробно: docs/BUILD_AND_CI.md → «Подпись кода».
       - name: Сборка установщика NSIS
         shell: bash
-        run: npx electron-builder --win nsis --x64 --publish never -c.buildVersion="$(node -p "require('./package.json').version").${{ github.run_number }}"
+        env:
+          WH_CSC_LINK: ${{ secrets.CSC_LINK }}
+          WH_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          if [ -n "$WH_CSC_LINK" ]; then
+            export CSC_LINK="$WH_CSC_LINK" CSC_KEY_PASSWORD="$WH_CSC_KEY_PASSWORD"
+            echo "::notice title=Signing::сертификат задан — установщик будет подписан"
+          else
+            echo "::notice title=Signing::секрет CSC_LINK не задан — сборка без цифровой подписи"
+          fi
+          npx electron-builder --win nsis --x64 --publish never -c.buildVersion="$(node -p "require('./package.json').version").${{ github.run_number }}"
       - name: Список артефактов
         shell: bash
         run: ls -la dist
@@ -81,6 +94,16 @@ jobs:
           if ($r.ok) { Write-Output "::notice title=Smoke test::$msg" } else { Write-Output "::error title=Smoke test::$msg" }
           "## E2E smoke test`n`n``````json`n$raw`n``````" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (-not $r.ok) { exit 1 }
+      - name: Проверка цифровой подписи
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist\*.exe | Select-Object -First 1
+          $app = Join-Path $env:RUNNER_TEMP 'WatchHubInstall\Watch-Hub.exe'
+          foreach ($f in @($exe.FullName, $app)) {
+            $sig = Get-AuthenticodeSignature -FilePath $f
+            $who = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '-' }
+            Write-Output "::notice title=Signature::$(Split-Path $f -Leaf): $($sig.Status) ($who)"
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: Watch-Hub-Setup-win-x64-${{ github.run_number }}

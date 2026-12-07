@@ -63,6 +63,10 @@ jobs:
             echo "::notice title=Signing::секрет CSC_LINK не задан — сборка без цифровой подписи"
           fi
           npx electron-builder --win nsis --x64 --publish never -c.buildVersion="$(node -p "require('./package.json').version").${{ github.run_number }}"
+      # Манифест автообновления (формат electron-builder): версия, SHA-512 и размер установщика
+      - name: Манифест обновления latest.yml
+        shell: bash
+        run: node scripts/make-update-manifest.js dist && cat dist/latest.yml
       - name: Список артефактов
         shell: bash
         run: ls -la dist
@@ -82,15 +86,20 @@ jobs:
           foreach ($f in $files) {
             if (-not (Test-Path (Join-Path $dest $f))) { Write-Output "::error title=Smoke test::missing $f"; exit 1 }
           }
+          # Папка обновлений для смоука: тот же установщик, но latest.yml объявляет версию 99.0.0
+          $upd = Join-Path $env:RUNNER_TEMP 'WatchHubUpdates'
+          New-Item -ItemType Directory -Force -Path $upd | Out-Null
+          Copy-Item $exe.FullName $upd
+          node scripts/make-update-manifest.js $upd --version 99.0.0
           $out = Join-Path $env:RUNNER_TEMP 'smoke.json'
-          $p = Start-Process -FilePath (Join-Path $dest 'Watch-Hub.exe') -ArgumentList '--smoke-test', "--smoke-out=$out" -PassThru
+          $p = Start-Process -FilePath (Join-Path $dest 'Watch-Hub.exe') -ArgumentList '--smoke-test', "--smoke-out=$out", "--smoke-update-dir=$upd" -PassThru
           if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Output '::error title=Smoke test::app timeout'; exit 1 }
           if (-not (Test-Path $out)) { Write-Output "::error title=Smoke test::no result file, exit code $($p.ExitCode)"; exit 1 }
           $raw = Get-Content $out -Raw
           Write-Output $raw
           $r = $raw | ConvertFrom-Json
           $views = ($r.views.PSObject.Properties | ForEach-Object { "$($_.Name)=$($_.Value)" }) -join ' '
-          $msg = "ok=$($r.ok) v=$($r.version) events=$($r.stats.events) incidents=$($r.stats.incidents) findings=$($r.stats.findings) highRisk=$($r.stats.highRiskUsers) storage=$($r.storage.backend) restart=$($r.storage.afterRestart.analyzed)/$($r.storage.afterRestart.fromCache) ocr=[$($r.ocr)] top=$($r.topRisk -join ',') views: $views errors: $($r.errors -join ' | ') adsi=[$($r.adsi)]"
+          $msg = "ok=$($r.ok) v=$($r.version) events=$($r.stats.events) incidents=$($r.stats.incidents) findings=$($r.stats.findings) highRisk=$($r.stats.highRiskUsers) storage=$($r.storage.backend) restart=$($r.storage.afterRestart.analyzed)/$($r.storage.afterRestart.fromCache) ocr=[$($r.ocr)] security=[$($r.security)] top=$($r.topRisk -join ',') views: $views errors: $($r.errors -join ' | ') adsi=[$($r.adsi)]"
           if ($r.ok) { Write-Output "::notice title=Smoke test::$msg" } else { Write-Output "::error title=Smoke test::$msg" }
           "## E2E smoke test`n`n``````json`n$raw`n``````" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           if (-not $r.ok) { exit 1 }
@@ -126,5 +135,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v3
         with:
-          files: artifacts/*.exe
+          files: |
+            artifacts/*.exe
+            artifacts/latest.yml
           generate_release_notes: true

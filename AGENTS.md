@@ -24,7 +24,8 @@ gh run list --limit 5                   # состояние CI
 1. **Ядро (`src/core`) — без нативных модулей и почти без зависимостей.** Это гарантирует сборку на любом раннере и тестируемость `node --test`. Если зависимость действительно нужна — только чистый JS/WebAssembly, добавить в `dependencies` с точной версией, подключать лениво с деградацией, описать в WORKLOG.
    Единственное исключение на сейчас — **OCR** (`tesseract.js` + `@tesseract.js-data/rus|eng`, v0.5.0); `src/core/ocr.js` работает и без них (`available() === false`).
 2. **GUI — vanilla JS без сборщика.** Новые экраны: `index.html` (пункт меню) + `views.<name>` в `app.js` + `TITLES`.
-3. **Любой новый метод API** добавляется в `src/core/api.js` — он автоматически доступен и в Electron (IPC), и в браузерном режиме.
+3. **Любой новый метод API** добавляется в `src/core/api.js` — он автоматически доступен и в Electron (IPC), и в браузерном режиме (оба идут через `api.dispatch`).
+   **Сразу укажите его право в `METHOD_PERMS` (`src/core/auth.js`)** — иначе метод будет доступен только администратору. Изменяющий метод — добавьте в `AUDITED` (без паролей в тексте!).
 4. **Каждое новое правило/паттерн**: код → тест в `test/core.test.js` → описание в `docs/DETECTION_MECHANISMS.md` → (если нужно) отражение в демо-сценарии `src/core/demo.js`.
 5. **Демо-данные детерминированы** (seed в `demo.js`). Тест «демо-сценарии» проверяет, что все угрозы находятся и фоновый сотрудник `volkova` имеет риск < 25 — не ломайте этот инвариант без причины.
 6. **Правовые рамки обязательны** (`docs/LEGAL.md`): не добавлять кейлоггеры, скрытую запись экрана/камеры/микрофона, перехват личных мессенджеров/устройств, скрытые агенты, психологическое профилирование.
@@ -68,6 +69,12 @@ gh run list --limit 5                   # состояние CI
   (CI #14 упал на этом). Модели при первом запуске копируются в `<данные>\tessdata`.
   Проверка — строка `ocr=[ok …ms conf=… eml=1/1]` в аннотации смоук-теста CI.
 * **API-методы `importFiles`, `addFingerprint`, `extractText` асинхронные** (v0.5.0, из-за OCR) — в тестах `await`.
+* **Вход и роли (v0.6.0)**: из интерфейса всё идёт через `api.dispatch(method, arg, token)`; прямые вызовы `api.method()` — без проверок
+  (тесты, таймеры). Тестируйте права через `dispatch` (см. `test/security.test.js`). Коды ошибок `[AUTH_REQUIRED]` и т.п. — в начале текста.
+* **Шифрование (v0.6.0)**: новые ключи верхнего уровня `store.data` шифруются автоматически (kv). Служебные ключи без шифрования — только
+  `META_KEYS` в `store.js`. Новые колонки в таблице `events` — помните, что они **открыты**; чувствительное кладите в `json`.
+* **Новые секции `store.data`** добавляйте в `emptyData()` и `mergeDefaults()`; если секция не должна теряться при «Очистить данные»/демо/
+  восстановлении — добавьте её в списки сохраняемых в `clear()` (оба хранилища), `api.loadDemo` и `api.importBackup`.
 * **Новые демо-данные — только в конце `generateDemo()` и без ГПСЧ** (иначе сдвинутся все случайные события, см. WORKLOG v0.2.0).
 
 ## 6. Карта кода
@@ -81,6 +88,9 @@ gh run list --limit 5                   # состояние CI
 | Закупки: концентрация, переплата, дробление под порог | `src/core/procurement.js` |
 | OCR изображений и PDF-сканов | `src/core/ocr.js`, `src/core/pdf.js` → `extractPdfImages`, `api.js` → `runOcr`/`ocrTest`/`saveOcrSettings` |
 | Скоринг и группы риска | `src/core/engine.js` |
+| Роли, права методов, сеансы, вход | `src/core/auth.js` (`ROLES`, `PERMS`, `METHOD_PERMS`), `api.js` → `dispatch` |
+| Шифрование хранилища, пароли, резервные копии | `src/core/secure.js`, `src/core/store.js` (`enableEncryption`, `unlock`), `src/main/main.js` → `dpapiProtector` |
+| Обновления | `src/core/updater.js`, `scripts/make-update-manifest.js`, `main.js` → `installUpdate`, `build.yml` (latest.yml, смоук `--smoke-update-dir`) |
 | Импорт форматов | `src/core/importers.js`, `src/core/extract.js`, `src/core/pdf.js`, `src/core/weblogs.js` |
 | Отпечатки выгрузок БД (DB_LEAK) | `src/core/dbprint.js` |
 | IMAP-коннектор | `src/core/imap.js` (протокол), `src/core/api.js` → `imapSync` (логика), `src/main/main.js` (DPAPI, таймер) |
@@ -90,8 +100,8 @@ gh run list --limit 5                   # состояние CI
 | 1С: XLSX, словари колонок, CommerceML | `src/core/onec.js` |
 | Правила слияния справочников | `src/core/merge.js` |
 | Инкрементальный анализ, `ANALYZER_VERSION` (повышать при изменении правил!) | `src/core/engine.js` |
-| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
-| Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` |
+| Тесты | `test/core.test.js` (ядро), `test/connectors.test.js` (PDF, прокси, БД, IMAP с фейковым сервером), `test/storage.test.js` (SQLite, миграция, инкрементальность), `test/directory.test.js` (фейковый LDAP-сервер, мок ADSI, 1С, слияние), `test/analytics.test.js` (Louvain, дробление, сезонность/тренд/роль, демо v0.5), `test/ocr.test.js` (PDF-сканы, OCR, импорт письма со скриншотом), `test/security.test.js` (роли, вход, шифрование, резервные копии), `test/updater.test.js` (latest.yml, папка/HTTP/GitHub, подпись), `test/helpers/make-zip.js` (ZIP/XLSX), `test/helpers/make-pdf.js` |
+| Проверка GUI без браузера | `scripts/gui-smoke-jsdom.js` (все экраны), `scripts/gui-auth-flow-jsdom.js` (сценарий входа, нужен dev-сервер с пустыми данными) |
 | Водяные знаки | `src/core/watermark.js` |
 | API для GUI | `src/core/api.js` |
 | Экраны GUI | `src/renderer/app.js`, `styles.css`, `index.html` |

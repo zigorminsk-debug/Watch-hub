@@ -26,6 +26,19 @@ const ocrLib = require('./ocr');
 const os = require('os');
 const fs = require('fs');
 const path = require('path');
+const { AsyncLocalStorage } = require('async_hooks');
+const authLib = require('./auth');
+const secure = require('./secure');
+const { Updater, SOURCES: UPDATE_SOURCES } = require('./updater');
+const APP_VERSION = require('../../package.json').version;
+
+/** Учётная запись Windows текущего процесса: «DOMAIN\user» (или просто имя). */
+function currentOsAccount() {
+  let u = '';
+  try { u = os.userInfo().username; } catch (_) { u = process.env.USERNAME || process.env.USER || ''; }
+  const dom = process.platform === 'win32' ? process.env.USERDOMAIN : '';
+  return dom && u ? `${dom}\\${u}` : u;
+}
 
 /** Хранение секретов по умолчанию (браузерный режим/тесты): только обфускация. В Electron — DPAPI (safeStorage). */
 const plainSecrets = {
@@ -50,20 +63,47 @@ const AUDITED = {
   watermarkCreate: (a, r) => `Созданы помеченные копии «${a.docName || ''}» для: ${r.copies.map((c) => c.recipient).join(', ')}`,
   watermarkDecode: (a, r) => `Проверка меток: ${[...r.zeroWidth, ...r.homoglyph].map((x) => x.record ? x.record.recipient : 'код ' + x.code).join(', ') || 'не найдено'}`,
   exportReport: () => 'Выгружен HTML-отчёт',
-  exportData: () => 'Выгружена резервная копия данных',
+  exportData: (a) => `Выгружена резервная копия данных${a && a.password ? ' (зашифрована паролем)' : ' (БЕЗ шифрования)'}`,
   saveImapSettings: (a) => `Настройки IMAP: ${a.settings && a.settings.user}@${a.settings && a.settings.host}`,
   imapSync: (a, r) => `Синхронизация IMAP: получено ${r.fetched}, новых событий ${r.added}`,
   saveDirectorySettings: (a) => `Настройки каталога: ${(a.settings || {}).mode || ''} ${(a.settings || {}).url || ''} ${(a.settings || {}).baseDn || ''}`.trim(),
   saveOcrSettings: (a) => `Настройки OCR: ${(a.settings || {}).enabled === false ? 'выключено' : 'включено'}${(a.settings || {}).langs ? ', языки ' + a.settings.langs : ''}`,
   directorySync: (a, r) => `Синхронизация каталога: записей ${r.entries}, добавлено ${r.added}, обновлено ${r.updated}, уволено ${r.dismissed}`,
+  // v0.6.0 — безопасность и обновления (пароли в журнал не попадают)
+  saveUser: (a, r) => `${r.created ? 'Создан' : 'Изменён'} пользователь ${r.user.login} (${r.user.roleLabel}${r.user.windows ? ', Windows: ' + r.user.windows : ''}${r.user.disabled ? ', отключён' : ''})${(a.user || {}).password ? ', задан пароль' : ''}`,
+  deleteUser: (a) => `Удалён пользователь ${a.login}`,
+  changePassword: () => 'Пользователь сменил свой пароль',
+  saveSecurity: (a) => `Параметры безопасности: ${JSON.stringify(a.settings || {})}`,
+  enableEncryption: (a, r) => `Включено шифрование хранилища (ключ ${r.keyId}, защита ключа: ${r.protector})${(r.removedPlainFiles || []).length ? '; удалены открытые копии: ' + r.removedPlainFiles.map((f) => path.basename(f)).join(', ') : ''}`,
+  disableEncryption: () => 'Шифрование хранилища ВЫКЛЮЧЕНО',
+  changeRecoveryPassword: () => 'Изменён пароль восстановления ключа шифрования',
+  importBackup: (a, r) => `Восстановление из резервной копии: событий ${r.events}, сотрудников ${r.employees}${r.encrypted ? ' (зашифрованная копия)' : ''}`,
+  saveUpdateSettings: (a) => `Настройки обновлений: ${(a.settings || {}).source || ''} ${(a.settings || {}).repo || (a.settings || {}).url || (a.settings || {}).folder || ''}`.trim(),
+  updateDownload: (a, r) => `Загружено обновление ${path.basename(r.file)} (SHA-512 проверен)`,
+  updateInstall: (a, r) => `Запущена установка обновления ${r.version}: ${r.signature}`,
 };
 
 const STATUSES = ['new', 'in_review', 'confirmed', 'false_positive'];
 
 function createApi(dataDir, options = {}) {
-  const store = openStore(dataDir, { backend: options.storage });
+  const store = openStore(dataDir, { backend: options.storage, protector: options.protector });
   const secrets = options.secrets || plainSecrets;
-  const actor = options.actor || (() => { try { return os.userInfo().username; } catch (_) { return 'unknown'; } })();
+  const osAccount = options.osAccount !== undefined ? options.osAccount : currentOsAccount();
+  const actor = options.actor || osAccount || 'unknown';
+  const appVersion = options.appVersion || APP_VERSION;
+  // Контекст вызова (пользователь сеанса) для журнала — переживает await внутри методов
+  const als = new AsyncLocalStorage();
+  const ctxActor = () => { const c = als.getStore(); return (c && c.actor) || actor; };
+  const ctxToken = () => { const c = als.getStore(); return c ? c.token : null; };
+  const ctxSession = () => { const c = als.getStore(); return c ? c.session : null; };
+  const auth = new authLib.Auth({ getData: () => store.data, save: () => store.save(), osAccount, allowOsLogin: options.allowOsLogin !== false, now: options.now });
+  const updater = new Updater({
+    currentVersion: appVersion, downloadDir: path.join(dataDir, 'updates'), fetch: options.fetch,
+    execFile: options.updateExecFile || (process.platform === 'win32' ? require('child_process').execFile : null), currentExe: options.currentExe,
+  });
+  let pendingUpdate = null; // результат последней проверки (с location) — для загрузки
+  let downloadedUpdate = null;
+  let unlockFailures = 0;
   let syncing = false;
   let cache = null;
   const ocr = options.ocr || new ocrLib.OcrService({ dataDir, log: (m) => console.error(m) });
@@ -590,8 +630,202 @@ function createApi(dataDir, options = {}) {
       return { html: buildReport(result(), d()), filename: 'watchhub-report-' + new Date().toISOString().slice(0, 10) + '.html' };
     },
 
-    exportData() {
-      return { json: JSON.stringify(d(), null, 1), filename: 'watchhub-backup-' + new Date().toISOString().slice(0, 10) + '.json' };
+    /**
+     * Резервная копия всех данных, кроме учётных записей Watch-Hub (они не переносятся между установками).
+     * Если хранилище зашифровано — копия обязана быть под паролем.
+     */
+    exportData({ password } = {}) {
+      const enc = store.encryptionInfo();
+      if (enc.enabled && !password) throw new Error('Хранилище зашифровано — резервную копию можно выгрузить только под паролем');
+      if (password) { const p = secure.passwordProblem(password); if (p) throw new Error('Пароль резервной копии: ' + p.toLowerCase()); }
+      const { users, ...rest } = d();
+      const json = JSON.stringify({ ...rest, meta: { ...(rest.meta || {}), backupAt: new Date().toISOString(), appVersion } }, null, password ? 0 : 1);
+      const day = new Date().toISOString().slice(0, 10);
+      return password ? { json: secure.encryptBackup(json, password), filename: `watchhub-backup-${day}.whbak`, encrypted: true }
+        : { json, filename: `watchhub-backup-${day}.json`, encrypted: false };
+    },
+
+    /** Восстановление из резервной копии (.json или .whbak). Пользователи, безопасность и обновления остаются текущими. */
+    importBackup({ text, base64, password } = {}) {
+      const body = text != null ? String(text) : Buffer.from(String(base64 || ''), 'base64').toString('utf8');
+      const encrypted = body.includes('"format":"' + secure.BACKUP_FORMAT + '"') && body.includes('"encrypted":true');
+      const data = secure.decodeBackup(body, password);
+      const keep = { users: d().users, security: d().security, update: d().update, audit: d().audit };
+      store.replace({ ...data, ...keep });
+      acache.sig = null;
+      invalidate();
+      return { ok: true, events: store.data.events.length, employees: store.data.employees.length, encrypted };
+    },
+
+    // ---------- Вход, пользователи, роли (v0.6.0) ----------
+    authStatus() {
+      const st = auth.status(ctxToken());
+      if (store.locked) return { ...st, mode: 'locked', user: null, locked: store.locked, version: appVersion };
+      return { ...st, version: appVersion, encryption: store.encryptionInfo().enabled, roles: Object.fromEntries(Object.entries(authLib.ROLES).map(([k, v]) => [k, v.label])) };
+    },
+
+    login({ login, password } = {}) {
+      try {
+        const s = auth.login(login, password);
+        auditRaw(s.login, 'login', 'Вход по паролю');
+        return { token: s.token, user: auth.status(s.token).user };
+      } catch (e) {
+        auditRaw(String(login || '').slice(0, 64) || '?', 'loginFailed', 'Неудачная попытка входа: ' + e.message.replace(/^\[\w+\] /, ''));
+        throw e;
+      }
+    },
+
+    loginWindows() {
+      try {
+        const s = auth.loginWindows();
+        auditRaw(s.login, 'login', `Вход под учётной записью Windows ${osAccount}`);
+        return { token: s.token, user: auth.status(s.token).user };
+      } catch (e) {
+        auditRaw(osAccount || '?', 'loginFailed', e.message.replace(/^\[\w+\] /, ''));
+        throw e;
+      }
+    },
+
+    logout() {
+      const s = auth.session(ctxToken());
+      if (s && !s.open) { auth.logout(ctxToken()); auditRaw(s.login, 'logout', 'Выход'); }
+      return { ok: true };
+    },
+
+    changePassword({ oldPassword, newPassword } = {}) {
+      const s = ctxSession();
+      if (!s || s.open) throw new Error('Вход не настроен — сначала создайте пользователей');
+      return auth.changePassword(s.login, oldPassword, newPassword, ctxToken());
+    },
+
+    listUsers() { return { users: auth.users.map(authLib.publicUser), roles: authLib.ROLES, perms: authLib.PERMS, osAccount, open: auth.open }; },
+
+    saveUser({ user } = {}) {
+      const s = ctxSession();
+      const r = auth.saveUser(user || {}, { actorLogin: s && !s.open ? s.login : null });
+      // Первый пользователь в открытом режиме: сразу выдаём ему сеанс, чтобы интерфейс не «выкинуло»
+      if (r.firstUser) {
+        const u = auth.findUser(r.user.login);
+        const sess = auth._newSession(u, 'setup');
+        r.token = sess.token;
+      }
+      return r;
+    },
+
+    deleteUser({ login } = {}) {
+      const s = ctxSession();
+      return auth.deleteUser(login, { actorLogin: s && !s.open ? s.login : null });
+    },
+
+    getSecurity() {
+      return {
+        security: d().security, encryption: store.encryptionInfo(), storage: store.backend, osAccount,
+        sessions: [...auth.sessions.values()].map((x) => ({ login: x.login, via: x.via, createdAt: new Date(x.createdAt).toISOString(), lastSeen: new Date(x.lastSeen).toISOString() })),
+      };
+    },
+
+    saveSecurity({ settings } = {}) {
+      const s = settings || {};
+      const cur = d().security;
+      if (s.sessionMinutes !== undefined) cur.sessionMinutes = Math.max(0, Math.min(24 * 60, Number(s.sessionMinutes) || 0));
+      if (s.allowWindowsLogin !== undefined) cur.allowWindowsLogin = !!s.allowWindowsLogin;
+      if (s.maxFailed !== undefined) cur.maxFailed = Math.max(3, Math.min(20, Number(s.maxFailed) || 5));
+      if (s.lockMinutes !== undefined) cur.lockMinutes = Math.max(1, Math.min(240, Number(s.lockMinutes) || 5));
+      store.save();
+      return api.getSecurity();
+    },
+
+    enableEncryption({ recoveryPassword } = {}) {
+      const r = store.enableEncryption({ recoveryPassword });
+      acache.sig = null; // кеш анализа перечитается уже расшифрованным
+      invalidate();
+      return r;
+    },
+
+    disableEncryption({ confirm } = {}) {
+      if (confirm !== 'ВЫКЛЮЧИТЬ') throw new Error('Для отключения шифрования введите слово ВЫКЛЮЧИТЬ');
+      const r = store.disableEncryption();
+      acache.sig = null;
+      invalidate();
+      return r;
+    },
+
+    changeRecoveryPassword({ recoveryPassword } = {}) { return store.changeRecoveryPassword(recoveryPassword); },
+
+    async unlockStorage({ recoveryPassword } = {}) {
+      if (!store.locked) throw new Error('Хранилище не заперто');
+      if (unlockFailures >= 3) await new Promise((r) => setTimeout(r, Math.min(10, unlockFailures) * 1000)); // замедление перебора
+      try {
+        const r = store.unlock(recoveryPassword);
+        unlockFailures = 0;
+        acache.sig = null;
+        invalidate();
+        auditRaw(osAccount || 'local', 'unlockStorage', `Хранилище разблокировано паролем восстановления; ключ перезаписан под защиту «${r.protector}»`);
+        return r;
+      } catch (e) {
+        unlockFailures++;
+        throw e;
+      }
+    },
+
+    // ---------- Обновления (v0.6.0) ----------
+    getUpdate() {
+      return { settings: d().update, currentVersion: appVersion, sources: UPDATE_SOURCES, canInstall: typeof options.installUpdate === 'function', pending: pendingUpdate ? { ...pendingUpdate, location: undefined } : null, downloaded: downloadedUpdate };
+    },
+
+    saveUpdateSettings({ settings } = {}) {
+      const s = settings || {};
+      const cur = d().update;
+      if (s.source !== undefined) { if (!UPDATE_SOURCES.includes(s.source)) throw new Error('Неизвестный источник обновлений'); cur.source = s.source; }
+      for (const k of ['repo', 'url', 'folder']) if (s[k] !== undefined) cur[k] = String(s[k]).trim();
+      if (s.autoCheck !== undefined) cur.autoCheck = !!s.autoCheck;
+      pendingUpdate = null; downloadedUpdate = null;
+      store.save();
+      return api.getUpdate();
+    },
+
+    async updateCheck() {
+      const cur = d().update;
+      try {
+        const r = await updater.check(cur);
+        pendingUpdate = r;
+        cur.lastCheck = r.checkedAt;
+        cur.lastResult = { at: r.checkedAt, version: r.version, available: r.available };
+        store.save();
+        return { ...r, location: undefined };
+      } catch (e) {
+        cur.lastCheck = new Date().toISOString();
+        cur.lastResult = { at: cur.lastCheck, error: e.message };
+        store.save();
+        throw e;
+      }
+    },
+
+    async updateDownload() {
+      if (!pendingUpdate || !pendingUpdate.available) throw new Error('Новая версия не найдена — сначала «Проверить»');
+      const r = await updater.download(pendingUpdate);
+      downloadedUpdate = { version: pendingUpdate.version, file: r.file, sha512: r.sha512 };
+      return { ...r, version: pendingUpdate.version };
+    },
+
+    async updateInstall() {
+      if (!downloadedUpdate) throw new Error('Сначала загрузите обновление');
+      if (typeof options.installUpdate !== 'function') throw new Error('Установка обновлений доступна только в настольном приложении');
+      const sig = await updater.verifySignature(downloadedUpdate.file);
+      if (!sig.ok) throw new Error(sig.note);
+      const res = { version: downloadedUpdate.version, file: downloadedUpdate.file, signature: sig.note };
+      // Запуск установщика и выход — после ответа интерфейсу и записи в журнал
+      setTimeout(() => options.installUpdate(downloadedUpdate.file), 300);
+      return res;
+    },
+
+    /** Вызывается главным процессом при старте и раз в сутки: только проверка, без установки. */
+    async updateAutoTick() {
+      const cur = d().update;
+      if (!cur.autoCheck || cur.source === 'off' || store.locked) return null;
+      const last = cur.lastCheck ? new Date(cur.lastCheck).getTime() : 0;
+      if (Date.now() - last < 24 * 3600e3) return null;
+      return api.updateCheck().catch((e) => ({ error: e.message }));
     },
   };
 
@@ -599,14 +833,34 @@ function createApi(dataDir, options = {}) {
   api.close = () => { ocr.close().catch(() => {}); store.close(); };
   api.getStats = () => ({ ...result().stats, storage: store.info() });
 
+  /**
+   * Вызов из интерфейса (IPC/HTTP): проверка хранилища, сеанса и прав роли; журнал — от имени пользователя сеанса.
+   * Прямые вызовы api.<метод>() (тесты, таймеры главного процесса) идут без проверок.
+   */
+  api.dispatch = async (method, arg, token) => {
+    if (!Object.prototype.hasOwnProperty.call(api, method) || INTERNAL_METHODS.includes(method)) throw new Error('Неизвестный метод: ' + method);
+    if (store.locked && !['authStatus', 'unlockStorage'].includes(method)) throw authLib.authError('STORAGE_LOCKED', 'Хранилище зашифровано и заперто — введите пароль восстановления');
+    if (authLib.PUBLIC_METHODS.includes(method)) return als.run({ token, actor: null, session: null }, () => api[method](arg || {}));
+    const s = auth.session(token);
+    if (!s) throw authLib.authError('AUTH_REQUIRED', 'Требуется вход (сеанс истёк или не начат)');
+    const perm = authLib.permFor(method);
+    if (!authLib.can(s.role, perm)) throw authLib.authError('FORBIDDEN', `Недостаточно прав: роль «${authLib.ROLES[s.role].label}» не может «${authLib.PERMS[perm]}»`);
+    const who = s.open ? s.login : s.login + (s.via === 'windows' ? ` (${osAccount})` : '');
+    return als.run({ token, actor: who, session: s }, () => api[method](arg || {}));
+  };
+
   // Обёртка журнала действий аналитика
-  const audit = (method, arg, res) => {
+  const auditRaw = (who, action, details) => {
     try {
+      if (store.locked) return;
       d().audit = d().audit || [];
-      d().audit.push({ ts: new Date().toISOString(), actor, action: method, details: AUDITED[method](arg || {}, res || {}) });
+      d().audit.push({ ts: new Date().toISOString(), actor: who, action, details });
       if (d().audit.length > 5000) d().audit.splice(0, d().audit.length - 5000);
       store.save();
     } catch (_) { /* журнал не должен ломать основное действие */ }
+  };
+  const audit = (method, arg, res) => {
+    try { auditRaw(ctxActor(), method, AUDITED[method](arg || {}, res || {})); } catch (_) { /* см. выше */ }
   };
   for (const m of Object.keys(AUDITED)) {
     const orig = api[m];
@@ -621,4 +875,6 @@ function createApi(dataDir, options = {}) {
   return api;
 }
 
-module.exports = { createApi, INTERNAL_METHODS: ['close', 'imapAutoTick', 'directoryAutoTick', '_directoryFetch'] };
+const INTERNAL_METHODS = ['close', 'imapAutoTick', 'directoryAutoTick', 'updateAutoTick', '_directoryFetch', 'dispatch', 'getStats'];
+
+module.exports = { createApi, INTERNAL_METHODS, currentOsAccount };

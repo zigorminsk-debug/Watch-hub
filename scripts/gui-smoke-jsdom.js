@@ -14,7 +14,7 @@ vc.on('jsdomError', (e) => errs.push(String(e.message || e))); vc.on('error', (e
     beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE), o); w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }; w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: () => () => ({}) }); } });
   const w = dom.window; const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(1500);
-  for (const v of ['dashboard','incidents','risks','graph','findings','behavior','traps','policies','data','connectors','audit','help']) {
+  for (const v of ['dashboard','incidents','risks','graph','findings','behavior','traps','policies','data','connectors','audit','admin','help']) {
     w.document.querySelector(`[data-view="${v}"]`).click(); await wait(600);
     const h = w.document.getElementById('view').innerHTML;
     const bad = h.includes('<h2>Ошибка</h2>'); if (bad) errs.push(v); console.log(v, h.length, bad ? 'ERROR ' + h.slice(0, 300) : 'ok');

@@ -24,7 +24,7 @@ npm run dist:win            # установщик dist/Watch-Hub-Setup-<вер�
 |---|---|---|
 | `test` | ubuntu-latest | `npm ci` (без бинарника Electron), `npm run lint`, `npm test` |
 | `build-windows` | windows-latest | `npm ci`, `electron-builder --win nsis --x64`, загрузка артефакта `Watch-Hub-Setup-win-x64-<run_number>` (exe, blockmap, latest.yml), хранение 30 дней |
-| `release` | ubuntu-latest | Только для тегов `v*`: GitHub Release с `.exe` |
+| `release` | ubuntu-latest | Только для тегов `v*`: GitHub Release с `.exe` и `latest.yml` (источник обновлений «GitHub Releases») |
 
 Номер сборки Windows: `<version>.<run_number>` (`-c.buildVersion`).
 
@@ -65,6 +65,24 @@ gh workflow run build.yml --ref <ветка>                # ручной за�
 1. Поднять `version` в `package.json`.
 2. Записать изменения в `docs/WORKLOG.md`.
 3. `git tag v0.2.0 && git push origin v0.2.0` → релиз появится в **Releases**.
+
+## Автообновление (v0.6.0)
+
+`latest.yml` (версия, имя установщика, SHA-512 в base64, размер) формирует `node scripts/make-update-manifest.js dist` —
+шаг «Манифест обновления latest.yml»; файл входит в артефакт и в релиз.
+
+Варианты публикации для заказчика (выбираются в программе: «Администрирование» → «Обновления»):
+
+| Источник | Что выложить | Когда подходит |
+|---|---|---|
+| GitHub Releases | `git tag vX.Y.Z && git push origin vX.Y.Z` → job `release` прикрепит exe и latest.yml | ПК с доступом к github.com |
+| Внутренний веб-сервер (HTTPS) | `latest.yml` и `Watch-Hub-Setup-X.Y.Z.exe` в один каталог сайта | закрытый контур с интранетом |
+| Сетевая папка | те же два файла в `\\server\soft\Watch-Hub` | проще всего в домене Windows |
+
+Смоук-тест проверяет механизм на каждом push: CI копирует установщик в `%RUNNER_TEMP%\WatchHubUpdates`, пишет туда latest.yml
+с версией 99.0.0 и запускает приложение с `--smoke-update-dir=…`; в аннотации — `security=[… update=99.0.0:available:sha512-ok:sig=NotSigned]`.
+Там же проверяются шифрование с ключом под DPAPI (`enc=dpapi reopen=N/N`) и права ролей (`auth=AUTH_REQUIRED/FORBIDDEN/<инцидентов>`),
+а в GUI — экран входа (`views: … login=ok`).
 
 ## Установщик (NSIS)
 

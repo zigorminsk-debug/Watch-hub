@@ -25,6 +25,7 @@
       <a data-view="data"><span>⇪</span>Данные</a>
       <a data-view="connectors"><span>⇄</span>Коннекторы</a>
       <a data-view="audit"><span>☷</span>Журнал аналитика</a>
+      <a data-view="admin"><span>⚿</span>Администрирование</a>
       <a data-view="help"><span>?</span>Методика и право</a>
     </nav>
     <div class="sidebar-foot" id="sidebarFoot"></div>
@@ -35,12 +36,14 @@
       <div class="topbar-actions">
         <span id="company" class="muted"></span>
         <button id="btnReport" class="btn">Отчёт HTML</button>
+        <span id="userBox" class="userbox"></span>
       </div>
     </header>
     <section id="view" class="view"></section>
   </main>
   <div id="drawer" class="drawer hidden"><div class="drawer-body" id="drawerBody"></div></div>
   <div id="toast" class="toast hidden"></div>
+  <div id="loginScreen" class="login hidden"></div>
   <script src="api-client.js"></script>
   <script src="charts.js"></script>
   <script src="graph-view.js"></script>

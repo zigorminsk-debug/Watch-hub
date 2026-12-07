@@ -5,19 +5,40 @@
  */
 window.API = {
   isElectron: !!window.watchhub,
+  /** Токен сеанса (v0.6.0) — только в памяти вкладки/окна: закрыли окно — сеанс завершён. */
+  token: sessionStorage.getItem('wh.token') || null,
+  /** Обработчик ошибок авторизации (назначает app.js): code = AUTH_REQUIRED | STORAGE_LOCKED | FORBIDDEN */
+  onAuthError: null,
+
+  setToken(t) {
+    this.token = t || null;
+    if (t) sessionStorage.setItem('wh.token', t); else sessionStorage.removeItem('wh.token');
+  },
 
   async call(method, arg) {
+    let err = null;
     if (window.watchhub) {
       try {
-        return await window.watchhub.call(method, arg || {});
+        return await window.watchhub.call(method, arg || {}, this.token);
       } catch (e) {
-        throw new Error(String(e.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, ''));
+        err = new Error(String(e.message || e).replace(/^Error invoking remote method 'api': (Error: )?/, ''));
       }
+    } else {
+      const headers = { 'Content-Type': 'application/json' };
+      if (this.token) headers['X-WH-Token'] = this.token;
+      const r = await fetch('api/' + method, { method: 'POST', headers, body: JSON.stringify(arg || {}) });
+      const j = await r.json();
+      if (r.ok) return j;
+      err = new Error(j && j.error ? j.error : 'Ошибка ' + r.status);
     }
-    const r = await fetch('api/' + method, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(arg || {}) });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j && j.error ? j.error : 'Ошибка ' + r.status);
-    return j;
+    // Код ошибки авторизации приходит в начале текста: «[AUTH_REQUIRED] …»
+    const m = err.message.match(/^\[([A-Z_]+)\]\s*/);
+    if (m) {
+      err.code = m[1];
+      err.message = err.message.slice(m[0].length);
+      if (['AUTH_REQUIRED', 'STORAGE_LOCKED'].includes(err.code) && typeof this.onAuthError === 'function') this.onAuthError(err.code);
+    }
+    throw err;
   },
 
   /** Сохранение текстового файла: диалог в Electron, скачивание в браузере. */

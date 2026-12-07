@@ -3,9 +3,49 @@
  * Главный процесс Electron. Окно с HTML-интерфейсом (src/renderer),
  * ядро анализа (src/core) вызывается через IPC-канал 'api'.
  */
-const { app, BrowserWindow, ipcMain, shell, Menu, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Menu, dialog, safeStorage, net } = require('electron');
 const path = require('path');
-const { createApi, INTERNAL_METHODS } = require('../core/api');
+const { createApi } = require('../core/api');
+
+/** Секреты коннекторов: Windows DPAPI (safeStorage) — расшифровать можно только под этой учётной записью. */
+function dpapiSecrets() {
+  if (!safeStorage.isEncryptionAvailable()) return undefined;
+  return {
+    mode: 'dpapi',
+    encrypt: (s) => 'dpapi:' + safeStorage.encryptString(String(s)).toString('base64'),
+    decrypt: (s) => {
+      if (String(s).startsWith('dpapi:')) return safeStorage.decryptString(Buffer.from(String(s).slice(6), 'base64'));
+      if (String(s).startsWith('b64:')) return Buffer.from(String(s).slice(4), 'base64').toString('utf8');
+      return '';
+    },
+  };
+}
+
+/** Защита ключа шифрования хранилища: DPAPI текущего пользователя Windows (через safeStorage). */
+function dpapiProtector() {
+  if (!safeStorage.isEncryptionAvailable()) return undefined;
+  return {
+    name: 'dpapi',
+    secure: true,
+    wrap: (buf) => safeStorage.encryptString(buf.toString('base64')).toString('base64'),
+    unwrap: (s) => Buffer.from(safeStorage.decryptString(Buffer.from(String(s), 'base64')), 'base64'),
+  };
+}
+
+/** Тихая установка обновления NSIS и перезапуск программы после неё. */
+function installUpdate(file) {
+  const { spawn } = require('child_process');
+  spawn(file, ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  setTimeout(() => app.quit(), 200);
+}
+
+/** Общие параметры ядра для настольного режима. */
+function coreOptions(extra = {}) {
+  return {
+    secrets: dpapiSecrets(), protector: dpapiProtector(), appVersion: app.getVersion(),
+    fetch: (url, init) => net.fetch(url, init), currentExe: process.execPath, installUpdate, ...extra,
+  };
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -45,6 +85,62 @@ app.on('second-instance', () => {
  * Загружает демо-данные во временный каталог, выполняет анализ, открывает GUI в скрытом окне,
  * проходит по всем экранам, собирает ошибки консоли и записывает результат в JSON.
  */
+/**
+ * Смоук безопасности (v0.6.0) в упакованном приложении на Windows:
+ * шифрование с ключом под DPAPI → повторное открытие; роли и вход через dispatch; обновление из папки
+ * (--smoke-update-dir: CI кладёт туда установщик и latest.yml с версией 99.0.0) + проверка подписи PowerShell.
+ */
+async function smokeSecurity(result) {
+  const fs = require('fs');
+  const os = require('os');
+  const parts = [];
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchhub-sec-'));
+    let a = createApi(dir, coreOptions());
+    a.loadDemo();
+    const n = a.getState().counts.events;
+    const enc = a.enableEncryption({ recoveryPassword: 'Smoke-Recovery-2026' });
+    parts.push('enc=' + enc.protector);
+    if (enc.protector !== 'dpapi') result.errors.push('encryption key is not protected by DPAPI: ' + enc.protector);
+    if (fs.readFileSync(path.join(dir, 'watchhub.db')).includes(Buffer.from('ivanov@'))) result.errors.push('plaintext found in encrypted DB');
+    a.close();
+    a = createApi(dir, coreOptions());
+    const st = a.authStatus();
+    if (st.mode === 'locked') result.errors.push('DPAPI key was not reopened: ' + JSON.stringify(st.locked));
+    else {
+      const n2 = a.getState().counts.events;
+      parts.push(`reopen=${n2}/${n}`);
+      if (n2 !== n) result.errors.push('encrypted reopen lost events');
+    }
+    // Роли и вход — через dispatch, как из интерфейса
+    const first = await a.dispatch('saveUser', { user: { login: 'admin', name: 'Администратор', role: 'admin', password: 'Smoke-Admin-1' } });
+    await a.dispatch('saveUser', { user: { login: 'auditor', role: 'auditor', password: 'Smoke-Audit-1' } }, first.token);
+    let denied = '';
+    try { await a.dispatch('getDashboard', {}, null); } catch (e) { denied = e.code; }
+    const aud = await a.dispatch('login', { login: 'auditor', password: 'Smoke-Audit-1' });
+    let forbidden = '';
+    try { await a.dispatch('savePolicy', { policy: {} }, aud.token); } catch (e) { forbidden = e.code; }
+    const dash = await a.dispatch('getDashboard', {}, aud.token);
+    parts.push(`auth=${denied}/${forbidden}/${dash.stats.incidents}`);
+    if (denied !== 'AUTH_REQUIRED' || forbidden !== 'FORBIDDEN' || !dash.stats.incidents) result.errors.push('auth checks failed');
+    const updArg = process.argv.find((x) => x.startsWith('--smoke-update-dir='));
+    if (updArg) {
+      await a.dispatch('saveUpdateSettings', { settings: { source: 'folder', folder: updArg.slice('--smoke-update-dir='.length) } }, first.token);
+      const chk = await a.dispatch('updateCheck', {}, first.token);
+      const dl = await a.dispatch('updateDownload', {}, first.token);
+      const { Updater } = require('../core/updater');
+      const sig = await new Updater({ currentVersion: app.getVersion(), downloadDir: dir, execFile: require('child_process').execFile, currentExe: process.execPath }).verifySignature(dl.file);
+      parts.push(`update=${chk.version}:${chk.available ? 'available' : 'none'}:sha512-ok:sig=${sig.installer ? sig.installer.Status : sig.note}`);
+      if (!chk.available || !sig.ok) result.errors.push('update check failed: ' + sig.note);
+    }
+    a.close();
+  } catch (e) {
+    result.errors.push('security smoke: ' + e.message);
+    parts.push('FAIL: ' + String(e.message).replace(/\s+/g, ' ').slice(0, 200));
+  }
+  result.security = parts.join(' ');
+}
+
 async function runSmokeTest() {
   const fs = require('fs');
   const os = require('os');
@@ -53,8 +149,8 @@ async function runSmokeTest() {
   const result = { ok: false, version: app.getVersion(), errors: [], views: {} };
   try {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'watchhub-smoke-'));
-    api = createApi(dir);
-    ipcMain.handle('api', async (_e, method, arg) => api[method](arg || {}));
+    api = createApi(dir, coreOptions());
+    ipcMain.handle('api', async (_e, method, arg, token) => api.dispatch(method, arg || {}, token));
     ipcMain.handle('appInfo', async () => ({ version: app.getVersion() }));
     api.loadDemo();
     const dash = api.getDashboard();
@@ -67,11 +163,11 @@ async function runSmokeTest() {
     const st2 = api.getStats();
     result.storage.afterStatus = { analyzed: st2.analyzed, fromCache: st2.fromCache };
     api.close();
-    const api2 = createApi(dir);
+    const api2 = createApi(dir, coreOptions());
     const st3 = api2.getStats();
     result.storage.afterRestart = { analyzed: st3.analyzed, fromCache: st3.fromCache, events: st3.events, cached: st3.storage.cachedAnalyses };
     api2.close();
-    api = createApi(dir);
+    api = createApi(dir, coreOptions());
     if (result.storage.backend === 'sqlite' && result.storage.afterRestart.analyzed !== 0) result.errors.push('incremental cache miss after restart');
     // Каталог в режиме Windows: раннер CI не в домене — ожидаем контролируемую ошибку ADSI в JSON, а не сбой скрипта
     try {
@@ -97,6 +193,8 @@ async function runSmokeTest() {
       result.ocrStack = String((e && e.stack) || '').slice(0, 1500);
       result.errors.push('OCR failed');
     }
+    // v0.6.0: шифрование хранилища с ключом под DPAPI, роли и вход, проверка обновления из папки
+    await smokeSecurity(result);
     const w = new BrowserWindow({ show: false, width: 1400, height: 900, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
     w.webContents.on('console-message', (...args) => {
       const e = args[0] && typeof args[0] === 'object' && 'level' in args[0] ? args[0] : { level: args[1], message: args[2] };
@@ -106,13 +204,23 @@ async function runSmokeTest() {
     await w.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await wait(1500);
-    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'connectors', 'audit', 'help']) {
+    for (const v of ['dashboard', 'incidents', 'risks', 'graph', 'findings', 'behavior', 'traps', 'policies', 'data', 'connectors', 'audit', 'admin', 'help']) {
       await w.webContents.executeJavaScript(`document.querySelector('[data-view="${v}"]').click()`);
       await wait(700);
       const info = await w.webContents.executeJavaScript(`({ len: document.getElementById('view').innerHTML.length, err: document.getElementById('view').innerHTML.includes('<h2>Ошибка</h2>') })`);
       result.views[v] = info.err ? 'error' : info.len;
       if (info.err || info.len < 400) result.errors.push('view ' + v + ' failed');
     }
+    // Экран входа: создаём администратора, перезагружаем окно — должен появиться вход, после входа — обзор
+    await api.dispatch('saveUser', { user: { login: 'smoke', name: 'Smoke', role: 'admin', password: 'Smoke-Admin-1' } });
+    w.webContents.reload();
+    await wait(1800);
+    const loginShown = await w.webContents.executeJavaScript(`(() => { const el = document.getElementById('loginScreen'); return !!el && !el.classList.contains('hidden') && !!document.getElementById('lgLogin'); })()`);
+    await w.webContents.executeJavaScript(`document.getElementById('lgLogin').value = 'smoke'; document.getElementById('lgPass').value = 'Smoke-Admin-1'; document.getElementById('lgGo').click();`);
+    await wait(1500);
+    const afterLogin = await w.webContents.executeJavaScript(`({ hidden: document.getElementById('loginScreen').classList.contains('hidden'), user: document.getElementById('userBox').textContent, len: document.getElementById('view').innerHTML.length })`);
+    result.views.login = loginShown && afterLogin.hidden && /Smoke/.test(afterLogin.user) ? 'ok' : 'fail';
+    if (result.views.login !== 'ok') result.errors.push('login screen flow failed: ' + JSON.stringify({ loginShown, afterLogin }));
     result.ok = result.errors.length === 0 && result.stats.incidents > 0;
   } catch (e) {
     result.errors.push(String(e && e.stack || e));
@@ -124,23 +232,19 @@ async function runSmokeTest() {
 app.whenReady().then(() => {
   if (process.argv.includes('--smoke-test')) return runSmokeTest();
   // Пароли коннекторов шифруются Windows DPAPI (safeStorage) — расшифровать можно только под этой учётной записью
-  const secrets = safeStorage.isEncryptionAvailable() ? {
-    mode: 'dpapi',
-    encrypt: (s) => 'dpapi:' + safeStorage.encryptString(String(s)).toString('base64'),
-    decrypt: (s) => {
-      if (String(s).startsWith('dpapi:')) return safeStorage.decryptString(Buffer.from(String(s).slice(6), 'base64'));
-      if (String(s).startsWith('b64:')) return Buffer.from(String(s).slice(4), 'base64').toString('utf8');
-      return '';
-    },
-  } : undefined;
-  api = createApi(path.join(app.getPath('userData'), 'data'), { secrets });
-  // Автосинхронизация коннекторов (проверка раз в минуту, интервал задаётся в настройках)
-  setInterval(() => { api.imapAutoTick().catch(() => {}); api.directoryAutoTick().catch(() => {}); }, 60e3);
+  api = createApi(path.join(app.getPath('userData'), 'data'), coreOptions());
+  // Автосинхронизация коннекторов (проверка раз в минуту, интервал задаётся в настройках);
+  // проверка обновлений — не чаще раза в сутки и только если включена
+  const tick = () => {
+    api.imapAutoTick().catch(() => {});
+    api.directoryAutoTick().catch(() => {});
+    api.updateAutoTick().catch(() => {});
+  };
+  setInterval(tick, 60e3);
+  setTimeout(tick, 15e3);
 
-  ipcMain.handle('api', async (_e, method, arg) => {
-    if (!Object.prototype.hasOwnProperty.call(api, method) || INTERNAL_METHODS.includes(method)) throw new Error('Неизвестный метод: ' + method);
-    return api[method](arg || {});
-  });
+  // Все вызовы из интерфейса — через dispatch: сеанс, права роли, журнал от имени пользователя
+  ipcMain.handle('api', async (_e, method, arg, token) => api.dispatch(method, arg || {}, token));
 
   // Сохранение файлов (отчёт, резервная копия, помеченные копии документов)
   ipcMain.handle('saveFile', async (_e, { filename, content }) => {

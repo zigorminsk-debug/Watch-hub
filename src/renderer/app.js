@@ -15,7 +15,12 @@
   const CH_RU = { email: 'Почта', messenger: 'Мессенджер', web: 'Веб', cloud: 'Облако', usb: 'USB', print: 'Печать', file: 'Файлы', logon: 'Вход', phone: 'Телефон' };
   const KIND_RU = { internal: 'внутренний', personal: 'личная почта', competitor: 'конкурент', counterparty: 'контрагент', external: 'внешний' };
   const EMP_STATUS = { active: 'Работает', notice: 'Увольняется', dismissal: 'Уволен', probation: 'Испытательный срок' };
-  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий аналитика', help: 'Методика и правовые аспекты' };
+  const TITLES = { dashboard: 'Обзор', incidents: 'Инциденты', risks: 'Риски сотрудников', graph: 'Граф связей', findings: 'Сговоры, аффилированность, закупки', behavior: 'Поведенческая аналитика (UEBA)', traps: 'Ловушки и невидимые метки', policies: 'Политики обнаружения', data: 'Данные и интеграции', connectors: 'Коннекторы к источникам', audit: 'Журнал действий пользователей', admin: 'Администрирование: пользователи, шифрование, обновления', help: 'Методика и правовые аспекты' };
+  // Право, нужное для пункта меню (остальные — «view»); сервер проверяет права сам, интерфейс лишь прячет недоступное
+  const VIEW_PERMS = { data: 'data', connectors: 'connectors', audit: 'audit', admin: 'admin' };
+  let me = null; // { login, name, role, roleLabel, perms, via } — текущий пользователь
+  let authMode = 'open';
+  const may = (perm) => !me || (me.perms || []).includes(perm);
 
   const sev = (s) => `<span class="sev ${esc(s)}">${SEV_RU[s] || esc(s)}</span>`;
   const fmtTs = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
@@ -43,6 +48,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
 
   async function go(name) {
+    if (VIEW_PERMS[name] && !may(VIEW_PERMS[name])) name = 'dashboard';
     current = name;
     if (graphInstance) { graphInstance.destroy(); graphInstance = null; }
     $$('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === name));
@@ -74,7 +80,8 @@
     view.innerHTML = `<div class="empty"><h2>Данных пока нет</h2>
       <p>Импортируйте события (почта, веб, USB, печать, файлы), справочник сотрудников и контрагентов —<br>или загрузите демонстрационный набор с готовыми сценариями угроз.</p>
       <p><button class="btn primary" id="eDemo">Загрузить демо-данные</button> <button class="btn" id="eImp">Импорт данных</button></p></div>`;
-    $('#eDemo').onclick = async () => { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); };
+    if (!may('admin')) { $('#eDemo').remove(); $('#eImp').classList.toggle('hidden', !may('data')); }
+    if ($('#eDemo')) $('#eDemo').onclick = async () => { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); };
     $('#eImp').onclick = () => go('data');
   }
 
@@ -517,7 +524,7 @@
             <div>Размер</div><div>${st.storage ? (st.storage.sizeBytes / 1048576).toFixed(1) + ' МБ' : '—'}${st.storage && st.storage.cachedAnalyses != null ? ` <span class="muted small">• в кеше анализа ${st.storage.cachedAnalyses} событий</span>` : ''}</div>
             <div>Файл данных</div><div class="small" style="word-break:break-all">${esc(st.dataFile)}</div></div>
           ${st.storage && st.storage.migratedFrom ? `<div class="small muted">Данные перенесены из JSON-хранилища предыдущей версии; исходный файл сохранён: ${esc(st.storage.migratedFrom)}</div>` : ''}
-          <p><button class="btn primary" id="dDemo">Загрузить демо-данные</button> <button class="btn" id="dExport">Резервная копия (JSON)</button> <button class="btn danger" id="dClear">Очистить данные</button></p>
+          ${may('admin') ? `<p><button class="btn primary" id="dDemo">Загрузить демо-данные</button> <button class="btn" id="dExport">Резервная копия…</button> <button class="btn danger" id="dClear">Очистить данные</button></p>` : '<div class="small muted">Загрузка демо-данных, резервные копии и очистка — у администратора.</div>'}
           <div class="small muted">Демо-набор заменяет текущие данные: 24 сотрудника, 30 дней трафика, 6 встроенных сценариев (уход с базой, сговор-ретрансляция, синхронный USB, откаты и аффилированность, утечка в облако, нелояльность).</div>
         </div>
       </div>
@@ -545,9 +552,9 @@
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); doImport(e.dataTransfer.files); });
-    $('#dDemo').onclick = async () => { if (!st.counts.events || confirm('Заменить текущие данные демонстрационными?')) { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); } };
-    $('#dClear').onclick = async () => { if (confirm('Удалить все события, сотрудников, контрагентов и эталоны? Политики сохранятся.')) { await call('clearData'); toast('Данные очищены'); go('data'); } };
-    $('#dExport').onclick = async () => { const r = await call('exportData'); API.save(r.filename, r.json, 'application/json'); };
+    if ($('#dDemo')) $('#dDemo').onclick = async () => { if (!st.counts.events || confirm('Заменить текущие данные демонстрационными?')) { await call('loadDemo'); toast('Демо-данные загружены'); go('dashboard'); } };
+    if ($('#dClear')) $('#dClear').onclick = async () => { if (confirm('Удалить все события, сотрудников, контрагентов и эталоны? Политики сохранятся.')) { await call('clearData'); toast('Данные очищены'); go('data'); } };
+    if ($('#dExport')) $('#dExport').onclick = () => go('admin');
     const TPL = {
       events: 'ts;user;channel;action;from;to;subject;text;attachments;url;path;device;files;bytes;pages\n2026-11-20T22:41:00;ivanov;email;send;ivanov@company.by;someone@gmail.com;Тема;Текст письма;file1.xlsx|file2.docx;;;;;1840000;\n2026-11-21T20:15:00;ivanov;usb;copy;;;;;;;D:\\Клиенты;SanDisk 64GB;214;3200000000;\n',
       employees: 'login;name;department;position;status;emails;personalEmails;phones;relatives;address;bankAccounts;ips;hosts\nivanov;Иванов Алексей;Продажи;Менеджер;active;ivanov@company.by;ivanov@gmail.com;+375 29 111-22-33;Иванова Мария;г. Минск, ул. Примерная, 1;;10.0.0.21;PC-SALES-07\n',
@@ -703,6 +710,171 @@
   };
 
   // =====================================================================
+  // Администрирование (v0.6.0): пользователи и роли, вход, шифрование, резервные копии, обновления
+  views.admin = async () => {
+    const [u, sec, upd] = await Promise.all([call('listUsers'), call('getSecurity'), call('getUpdate')]);
+    const enc = sec.encryption;
+    const roleOpts = (sel) => Object.entries(u.roles).map(([k, v]) => `<option value="${k}" ${sel === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+    const permRows = Object.entries(u.perms).map(([p, label]) => `<tr><td class="small">${esc(label)}</td>${Object.keys(u.roles).map((r) => `<td style="text-align:center">${u.roles[r].perms.includes(p) ? '✔' : '<span class="muted">—</span>'}</td>`).join('')}</tr>`).join('');
+    const us = upd.settings;
+    const lastUpd = us.lastResult ? (us.lastResult.error ? `<span style="color:#f87171">${esc(us.lastResult.error)}</span>` : `найдена версия ${esc(us.lastResult.version)}${us.lastResult.available ? ' — <b>доступно обновление</b>' : ' (установлена актуальная)'}`) + ` <span class="muted">${fmtTs(us.lastResult.at)}</span>` : '<span class="muted">не проверялось</span>';
+    view.innerHTML = `
+      ${u.open ? `<div class="banner"><b>Вход не настроен.</b> Любой, кто запустит Watch-Hub под любой учётной записью Windows на этом компьютере, получает полный доступ. Создайте первого пользователя с ролью «Администратор» — после этого вход станет обязательным для всех.</div>` : ''}
+      <div class="grid g2">
+        <div class="card"><h3>Пользователи Watch-Hub (${u.users.length})</h3>
+          <table><tr><th>Логин</th><th>Роль</th><th>Вход</th><th>Последний вход</th><th></th></tr>
+          ${u.users.map((x) => `<tr><td><b>${esc(x.login)}</b><div class="small muted">${esc(x.name)}</div></td><td>${esc(x.roleLabel)}${x.disabled ? ' <span class="chip warn">отключён</span>' : ''}${x.lockedUntil ? ' <span class="chip warn">заблокирован</span>' : ''}</td>
+            <td class="small">${x.hasPassword ? 'пароль' : ''}${x.hasPassword && x.windows ? ' + ' : ''}${x.windows ? 'Windows: ' + esc(x.windows) : ''}</td><td class="small muted">${fmtTs(x.lastLoginAt) || '—'}</td>
+            <td style="white-space:nowrap"><button class="btn sm" data-uedit="${esc(x.login)}">Изменить</button> <button class="btn sm danger" data-udel="${esc(x.login)}">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">Пользователей нет — вход не требуется</td></tr>'}</table>
+          <h3 style="margin-top:16px" id="uFormTitle">${u.open ? 'Первый администратор' : 'Новый пользователь'}</h3>
+          <div class="form-grid">
+            <div><label>Логин</label><input id="uLogin" placeholder="petrov"></div>
+            <div><label>ФИО</label><input id="uName"></div>
+            <div><label>Роль</label><select id="uRole">${roleOpts('admin')}</select></div>
+            <div><label>Учётная запись Windows (вход без пароля)</label><input id="uWin" placeholder="DOMAIN\\user"></div>
+            <div><label>Пароль (≥ 8, буквы и цифры)</label><input id="uPass" type="password" autocomplete="new-password"></div>
+            <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="uMust"> сменить при первом входе</label></div>
+          </div>
+          <label class="check"><input type="checkbox" id="uDis"> отключён</label>
+          <div class="small muted" style="margin-top:6px">${u.osAccount ? `Текущая учётная запись Windows: <a id="uMine">${esc(u.osAccount)}</a> (нажмите, чтобы подставить).` : 'Вход под учётной записью Windows доступен только в настольном приложении.'} Пароль можно не задавать, если указана учётная запись Windows. Изменение пароля другим пользователям — сброс; свой пароль меняется кнопкой «Пароль» вверху.</div>
+          <p><button class="btn primary" id="uSave">Сохранить пользователя</button> <button class="btn" id="uNew">Очистить форму</button></p>
+          <details><summary class="small muted">Права ролей</summary><table style="margin-top:8px"><tr><th>Право</th>${Object.values(u.roles).map((r) => `<th style="text-align:center">${esc(r.label)}</th>`).join('')}</tr>${permRows}</table></details>
+        </div>
+        <div>
+          <div class="card"><h3>Вход и сеансы</h3>
+            <div class="form-grid">
+              <div><label>Завершать сеанс при бездействии, мин (0 — не завершать)</label><input id="sMin" type="number" min="0" value="${sec.security.sessionMinutes}"></div>
+              <div><label>Блокировка после неудачных попыток</label><input id="sFail" type="number" min="3" value="${sec.security.maxFailed}"></div>
+              <div><label>Длительность блокировки, мин</label><input id="sLock" type="number" min="1" value="${sec.security.lockMinutes}"></div>
+              <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="sWin" ${sec.security.allowWindowsLogin ? 'checked' : ''}> вход под учётной записью Windows</label></div>
+            </div>
+            <p><button class="btn" id="sSave">Сохранить</button></p>
+            <div class="small muted">Активные сеансы: ${sec.sessions.map((x) => `${esc(x.login)} (${x.via === 'windows' ? 'Windows' : x.via === 'setup' ? 'настройка' : 'пароль'}, с ${fmtTs(x.createdAt)})`).join(', ') || 'нет'}</div>
+          </div>
+          <div class="card" style="margin-top:16px"><h3>Шифрование хранилища ${enc.enabled ? '<span class="chip">включено</span>' : '<span class="chip warn">выключено</span>'}</h3>
+            ${!enc.supported ? '<div class="small muted">Доступно только для хранилища SQLite.</div>' : enc.enabled ? `
+              <div class="kv"><div>Алгоритм</div><div>AES-256-GCM, ключ ${esc(enc.keyId)}</div><div>Защита ключа</div><div>${enc.protector === 'dpapi' ? 'Windows DPAPI (учётная запись, под которой работает программа)' : '<span style="color:#fbbf24">без защиты (режим разработки) — файл ключа лежит рядом с базой</span>'}</div>
+                <div>Включено</div><div>${fmtTs(enc.enabledAt)}</div><div>Файл ключа</div><div class="small" style="word-break:break-all">${esc(enc.keyFile)}</div></div>
+              <div class="small muted">Зашифрованы события, справочники, политики, журнал и кеш анализа. В открытом виде остаются только идентификаторы и время событий. При переносе базы на другой компьютер или в другую учётную запись Windows программа попросит пароль восстановления.</div>
+              <label>Новый пароль восстановления</label><div class="row"><input id="eRec" type="password" style="flex:1"><button class="btn" id="eRecSave">Сменить</button></div>
+              <label>Отключить шифрование — введите ВЫКЛЮЧИТЬ</label><div class="row"><input id="eOffWord" style="flex:1"><button class="btn danger" id="eOff">Расшифровать</button></div>` : `
+              <div class="small muted">Все данные (события, переписка, справочники, политики, журнал) будут зашифрованы AES-256-GCM. Ключ защищается ${enc.protector === 'dpapi' ? 'Windows DPAPI текущей учётной записи' : '<b style="color:#fbbf24">без DPAPI (режим разработки)</b>'}, его копия хранится в базе под <b>паролем восстановления</b> — он нужен при переносе базы на другой ПК. <b>Без пароля восстановления и без этой учётной записи Windows данные восстановить невозможно.</b></div>
+              <div class="form-grid"><div><label>Пароль восстановления</label><input id="eP1" type="password" autocomplete="new-password"></div><div><label>Повтор</label><input id="eP2" type="password" autocomplete="new-password"></div></div>
+              <p><button class="btn primary" id="eOn">Зашифровать хранилище</button></p>`}
+            <div id="eOut" class="small"></div>
+          </div>
+          <div class="card" style="margin-top:16px"><h3>Резервная копия</h3>
+            <div class="small muted">Копия содержит все данные, кроме учётных записей Watch-Hub. ${enc.enabled ? 'Хранилище зашифровано — копия выгружается только под паролем.' : 'Рекомендуется задать пароль: без него копия — открытый JSON со всеми данными расследований.'}</div>
+            <div class="form-grid"><div><label>Пароль копии</label><input id="bPass" type="password" autocomplete="new-password"></div><div><label>&nbsp;</label><button class="btn" id="bExport" style="width:100%">Выгрузить</button></div></div>
+            <label>Восстановление (.whbak или .json) — заменит текущие данные; пользователи, шифрование и обновления останутся текущими</label>
+            <div class="form-grid"><div><input id="bRPass" type="password" placeholder="пароль копии (если есть)"></div><div><button class="btn danger" id="bImport" style="width:100%">Выбрать файл…</button></div></div>
+            <input type="file" id="bFile" hidden accept=".whbak,.json">
+            <div id="bOut" class="small"></div>
+          </div>
+          <div class="card" style="margin-top:16px"><h3>Обновления <span class="small muted">установлена ${esc(upd.currentVersion)}</span></h3>
+            <div class="form-grid">
+              <div><label>Источник</label><select id="pSrc">${[['off', 'выключено'], ['github', 'GitHub Releases'], ['url', 'Внутренний веб-сервер (HTTPS)'], ['folder', 'Сетевая папка']].map(([k, v]) => `<option value="${k}" ${us.source === k ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+              <div><label>&nbsp;</label><label class="check"><input type="checkbox" id="pAuto" ${us.autoCheck ? 'checked' : ''}> проверять раз в сутки</label></div>
+            </div>
+            <div id="pRepoW"><label>Репозиторий GitHub</label><input id="pRepo" value="${esc(us.repo)}" style="width:100%"></div>
+            <div id="pUrlW"><label>Адрес (там должны лежать latest.yml и Watch-Hub-Setup-*.exe)</label><input id="pUrl" value="${esc(us.url)}" placeholder="https://intranet/soft/watch-hub" style="width:100%"></div>
+            <div id="pDirW"><label>Папка (latest.yml и Watch-Hub-Setup-*.exe)</label><input id="pDir" value="${esc(us.folder)}" placeholder="\\\\fs01\\soft\\Watch-Hub" style="width:100%"></div>
+            <p><button class="btn" id="pSave">Сохранить</button> <button class="btn" id="pCheck">Проверить</button> <button class="btn" id="pGet" ${upd.pending && upd.pending.available ? '' : 'disabled'}>Загрузить</button> <button class="btn primary" id="pInst" ${upd.downloaded && upd.canInstall ? '' : 'disabled'}>Установить и перезапустить</button></p>
+            <div class="small">Последняя проверка: ${lastUpd}</div>
+            <div id="pOut" class="small" style="margin-top:6px"></div>
+            <div class="small muted" style="margin-top:6px">Перед установкой проверяются размер и SHA-512 из latest.yml, а в Windows — цифровая подпись: если установленная программа подписана, установщик обязан быть подписан тем же издателем. Программа сама в сеть не обращается, пока источник выключен.</div>
+          </div>
+        </div>
+      </div>`;
+
+    // --- пользователи
+    const fillUser = (x) => {
+      $('#uFormTitle').textContent = x ? 'Изменить пользователя ' + x.login : 'Новый пользователь';
+      $('#uLogin').value = x ? x.login : ''; $('#uLogin').disabled = !!x;
+      $('#uName').value = x ? x.name : ''; $('#uRole').value = x ? x.role : 'analyst'; $('#uWin').value = x ? x.windows : '';
+      $('#uPass').value = ''; $('#uMust').checked = !x; $('#uDis').checked = x ? x.disabled : false;
+      $('#uPass').placeholder = x && x.hasPassword ? 'не менять' : '';
+    };
+    if (!u.open) fillUser(null);
+    if ($('#uMine')) $('#uMine').onclick = () => { $('#uWin').value = u.osAccount; };
+    $('#uNew').onclick = () => fillUser(null);
+    $$('[data-uedit]').forEach((b) => { b.onclick = () => fillUser(u.users.find((x) => x.login === b.dataset.uedit)); });
+    $$('[data-udel]').forEach((b) => { b.onclick = async () => { if (confirm(`Удалить пользователя ${b.dataset.udel}?`)) { await call('deleteUser', { login: b.dataset.udel }); toast('Пользователь удалён'); go('admin'); } }; });
+    $('#uSave').onclick = async () => {
+      const user = { login: $('#uLogin').value, name: $('#uName').value, role: $('#uRole').value, windows: $('#uWin').value, password: $('#uPass').value, mustChange: $('#uMust').checked, disabled: $('#uDis').checked, unlock: true };
+      const r = await call('saveUser', { user });
+      if (r.token) { API.setToken(r.token); toast('Администратор создан — вход теперь обязателен. Вы вошли как ' + r.user.login); return boot(); }
+      toast(r.created ? 'Пользователь создан' : 'Изменения сохранены');
+      go('admin');
+    };
+    // --- вход и сеансы
+    $('#sSave').onclick = async () => { await call('saveSecurity', { settings: { sessionMinutes: $('#sMin').value, maxFailed: $('#sFail').value, lockMinutes: $('#sLock').value, allowWindowsLogin: $('#sWin').checked } }); toast('Параметры входа сохранены'); go('admin'); };
+    // --- шифрование
+    if ($('#eOn')) $('#eOn').onclick = async () => {
+      if ($('#eP1').value !== $('#eP2').value) return toast('Пароли восстановления не совпадают', true);
+      if (!confirm('Зашифровать хранилище? Запишите пароль восстановления и храните его отдельно (например, в сейфе) — без него перенос базы на другой компьютер невозможен.')) return;
+      $('#eOut').textContent = 'Шифрование… (на больших базах — до минуты)';
+      const r = await call('enableEncryption', { recoveryPassword: $('#eP1').value });
+      toast('Хранилище зашифровано' + ((r.removedPlainFiles || []).length ? `; удалены открытые копии: ${r.removedPlainFiles.length}` : ''));
+      go('admin');
+    };
+    if ($('#eRecSave')) $('#eRecSave').onclick = async () => { await call('changeRecoveryPassword', { recoveryPassword: $('#eRec').value }); toast('Пароль восстановления изменён'); go('admin'); };
+    if ($('#eOff')) $('#eOff').onclick = async () => {
+      if (!confirm('Расшифровать все данные и удалить ключ?')) return;
+      $('#eOut').textContent = 'Расшифровка…';
+      await call('disableEncryption', { confirm: $('#eOffWord').value.trim() });
+      toast('Шифрование выключено');
+      go('admin');
+    };
+    // --- резервная копия
+    $('#bExport').onclick = async () => {
+      const r = await call('exportData', { password: $('#bPass').value || undefined });
+      const res = await API.save(r.filename, r.json, 'application/json');
+      if (res && !res.canceled) toast(`Резервная копия ${r.encrypted ? '(зашифрована) ' : ''}сохранена: ${res.path || r.filename}`);
+    };
+    $('#bImport').onclick = () => $('#bFile').click();
+    $('#bFile').onchange = async (e) => {
+      if (!e.target.files.length) return;
+      if (!confirm('Заменить ВСЕ текущие данные содержимым резервной копии?')) return;
+      const [f] = await API.readFiles(e.target.files);
+      $('#bOut').textContent = 'Восстановление…';
+      try {
+        const r = await API.call('importBackup', { base64: f.base64, password: $('#bRPass').value || undefined });
+        toast(`Восстановлено: событий ${r.events}, сотрудников ${r.employees}`);
+        go('dashboard');
+      } catch (err) { $('#bOut').innerHTML = `<span style="color:#f87171">${esc(err.message)}</span>`; }
+    };
+    // --- обновления
+    const srcVis = () => { const v = $('#pSrc').value; $('#pRepoW').classList.toggle('hidden', v !== 'github'); $('#pUrlW').classList.toggle('hidden', v !== 'url'); $('#pDirW').classList.toggle('hidden', v !== 'folder'); };
+    $('#pSrc').onchange = srcVis; srcVis();
+    const pform = () => ({ source: $('#pSrc').value, repo: $('#pRepo').value, url: $('#pUrl').value, folder: $('#pDir').value, autoCheck: $('#pAuto').checked });
+    $('#pSave').onclick = async () => { await call('saveUpdateSettings', { settings: pform() }); toast('Настройки обновлений сохранены'); go('admin'); };
+    $('#pCheck').onclick = async () => {
+      $('#pOut').textContent = 'Проверка…';
+      try {
+        await call('saveUpdateSettings', { settings: pform() });
+        const r = await API.call('updateCheck');
+        $('#pOut').innerHTML = r.available ? `<span style="color:#34d399">Доступна версия ${esc(r.version)}</span> (${(r.size / 1048576).toFixed(1)} МБ${r.releaseDate ? ', ' + fmtTs(r.releaseDate) : ''})${r.notes ? `<pre class="msg" style="max-height:160px">${esc(r.notes)}</pre>` : ''}` : `Установлена актуальная версия (в источнике — ${esc(r.version)}).`;
+        $('#pGet').disabled = !r.available;
+      } catch (e) { $('#pOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+    $('#pGet').onclick = async () => {
+      $('#pOut').textContent = 'Загрузка и проверка SHA-512…';
+      try {
+        const r = await API.call('updateDownload');
+        $('#pOut').innerHTML = `<span style="color:#34d399">Загружено и проверено:</span> ${esc(r.file)}`;
+        $('#pInst').disabled = !upd.canInstall;
+        if (!upd.canInstall) $('#pOut').innerHTML += '<br><span class="muted">Установка доступна только в настольном приложении.</span>';
+      } catch (e) { $('#pOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+    $('#pInst').onclick = async () => {
+      if (!confirm('Установить обновление? Программа закроется и запустится заново после установки.')) return;
+      $('#pOut').textContent = 'Проверка цифровой подписи…';
+      try { const r = await API.call('updateInstall'); $('#pOut').innerHTML = `Запущена установка ${esc(r.version)}. ${esc(r.signature)}`; } catch (e) { $('#pOut').innerHTML = `<span style="color:#f87171">${esc(e.message)}</span>`; }
+    };
+  };
+
+  // =====================================================================
   views.help = async () => {
     view.innerHTML = `<div class="help">
       <h2>Что делает Watch-Hub</h2>
@@ -732,5 +904,98 @@
     </div>`;
   };
 
-  go('dashboard');
+  // =====================================================================
+  // Вход и роли (v0.6.0)
+  function applyRole() {
+    $$('#nav a').forEach((a) => a.classList.toggle('hidden', !!VIEW_PERMS[a.dataset.view] && !may(VIEW_PERMS[a.dataset.view])));
+    $('#btnReport').classList.toggle('hidden', !may('report'));
+    const box = $('#userBox');
+    if (authMode === 'open' || !me) {
+      box.innerHTML = may('admin') ? '<a data-go-admin class="small" title="Вход не настроен: любой, кто запустил программу, имеет права администратора">⚠ вход не настроен</a>' : '';
+    } else {
+      box.innerHTML = `<div class="who"><b>${esc(me.name || me.login)}</b><div class="muted">${esc(me.roleLabel)}${me.via === 'windows' ? ' • Windows' : ''}</div></div>
+        <button class="btn sm" id="uPass" title="Сменить пароль">Пароль</button><button class="btn sm" id="uOut">Выйти</button>`;
+      $('#uOut').onclick = async () => { await API.call('logout').catch(() => {}); API.setToken(null); boot(); };
+      $('#uPass').onclick = () => changePasswordDialog(false);
+    }
+    const ga = $('[data-go-admin]', box);
+    if (ga) ga.onclick = () => go('admin');
+  }
+
+  function loginShell(inner) {
+    const el = $('#loginScreen');
+    el.innerHTML = `<div class="login-box"><div class="brand" style="padding:0;border:0"><div class="logo">WH</div><div><div class="brand-name">Watch-Hub</div><div class="brand-sub">Insider Risk Analytics</div></div></div>${inner}</div>`;
+    el.classList.remove('hidden');
+    return el;
+  }
+
+  function showLogin(st) {
+    loginShell(`<h2>Вход</h2><div class="small muted">Доступ к данным службы безопасности — только для назначенных пользователей. Все входы записываются в журнал.</div>
+      <label>Логин</label><input id="lgLogin" autocomplete="username">
+      <label>Пароль</label><input id="lgPass" type="password" autocomplete="current-password">
+      <button class="btn primary" id="lgGo">Войти</button>
+      ${st.windowsLogin ? `<button class="btn" id="lgWin">Войти как ${esc(st.windowsAccount)} (Windows)</button>` : st.windowsAccount ? `<div class="small muted" style="margin-top:12px">Учётная запись Windows ${esc(st.windowsAccount)} не привязана к пользователю Watch-Hub.</div>` : ''}
+      <div class="login-err" id="lgErr"></div><div class="small muted" style="margin-top:8px">Версия ${esc(st.version || '')}</div>`);
+    const done = (r) => { API.setToken(r.token); $('#loginScreen').classList.add('hidden'); boot(); };
+    const go1 = async () => {
+      $('#lgErr').textContent = '';
+      try { done(await API.call('login', { login: $('#lgLogin').value, password: $('#lgPass').value })); } catch (e) { $('#lgErr').textContent = e.message; $('#lgPass').select(); }
+    };
+    $('#lgGo').onclick = go1;
+    $('#lgPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') go1(); });
+    $('#lgLogin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#lgPass').focus(); });
+    if ($('#lgWin')) $('#lgWin').onclick = async () => { try { done(await API.call('loginWindows')); } catch (e) { $('#lgErr').textContent = e.message; } };
+    $('#lgLogin').focus();
+  }
+
+  function showUnlock(st) {
+    const l = st.locked || {};
+    loginShell(`<h2>Хранилище заперто</h2>
+      <div class="small muted">Данные зашифрованы, но ключ не удалось открыть: <b>${esc(l.reason || '')}</b>.<br>Так бывает после переноса базы на другой компьютер, смены учётной записи Windows или удаления файла ключа. Введите <b>пароль восстановления</b>, заданный при включении шифрования.</div>
+      ${l.hasRecovery ? `<label>Пароль восстановления</label><input id="ulPass" type="password"><button class="btn primary" id="ulGo">Разблокировать</button>` : '<div class="login-err">В базе нет копии ключа под паролем восстановления — данные восстановить нельзя.</div>'}
+      <div class="login-err" id="ulErr"></div><div class="small muted" style="margin-top:8px">Ключ ${esc(l.keyId || '')}</div>`);
+    if (!$('#ulGo')) return;
+    const go1 = async () => {
+      $('#ulErr').textContent = 'Проверка…';
+      try { await API.call('unlockStorage', { recoveryPassword: $('#ulPass').value }); $('#loginScreen').classList.add('hidden'); toast('Хранилище разблокировано, ключ защищён для этой учётной записи'); boot(); } catch (e) { $('#ulErr').textContent = e.message; }
+    };
+    $('#ulGo').onclick = go1;
+    $('#ulPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') go1(); });
+    $('#ulPass').focus();
+  }
+
+  function changePasswordDialog(forced) {
+    openDrawer(`<h2>${forced ? 'Задайте новый пароль' : 'Смена пароля'}</h2>
+      ${forced ? '<div class="banner">Администратор задал вам временный пароль — смените его, чтобы продолжить.</div>' : ''}
+      <div style="max-width:360px"><label>Текущий пароль</label><input id="cpOld" type="password" style="width:100%">
+      <label>Новый пароль (≥ 8 символов, буквы и цифры)</label><input id="cpNew" type="password" style="width:100%">
+      <label>Повтор</label><input id="cpNew2" type="password" style="width:100%">
+      <p><button class="btn primary" id="cpGo">Сменить</button></p><div class="login-err" id="cpErr"></div></div>`);
+    $('#cpGo').onclick = async () => {
+      if ($('#cpNew').value !== $('#cpNew2').value) { $('#cpErr').textContent = 'Пароли не совпадают'; return; }
+      try { await API.call('changePassword', { oldPassword: $('#cpOld').value, newPassword: $('#cpNew').value }); closeDrawer(); toast('Пароль изменён'); if (forced) boot(); } catch (e) { $('#cpErr').textContent = e.message; }
+    };
+  }
+
+  let booting = false;
+  async function boot() {
+    if (booting) return;
+    booting = true;
+    try {
+      const st = await API.call('authStatus');
+      authMode = st.mode;
+      if (st.mode === 'locked') { me = null; showUnlock(st); return; }
+      if (st.mode === 'login' && !st.user) { me = null; API.setToken(null); showLogin(st); return; }
+      $('#loginScreen').classList.add('hidden');
+      me = st.user;
+      applyRole();
+      await go(VIEW_PERMS[current] && !may(VIEW_PERMS[current]) ? 'dashboard' : current);
+      if (me && me.mustChange) changePasswordDialog(true);
+    } catch (e) {
+      view.innerHTML = `<div class="empty"><h2>Ошибка</h2><p>${esc(e.message)}</p></div>`;
+    } finally { booting = false; }
+  }
+  API.onAuthError = () => { if (!booting) setTimeout(boot, 0); };
+
+  boot();
 })();
